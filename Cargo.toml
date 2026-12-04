@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/aegis-core",
+    "crates/aegis-store",
+    "crates/aegis-ingest",
     "crates/aegisd",
 ]
 
