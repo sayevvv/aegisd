@@ -1,0 +1,1557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>aegisd — Self-Healing Command Center</title>
+<style>
+  :root {
+    --bg: #060913;
+    --bg-elevated: #0c1322;
+    --bg-card: #10192c;
+    --bg-card-hover: #15213a;
+    --border: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.26);
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --text-dim: #64748b;
+    --cyan: #22d3ee;
+    --emerald: #10b981;
+    --amber: #f59e0b;
+    --rose: #f43f5e;
+    --violet: #a78bfa;
+    --blue: #3b82f6;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: radial-gradient(circle at 12% 0%, rgba(34, 211, 238, 0.08), transparent 42%),
+                radial-gradient(circle at 88% 0%, rgba(167, 139, 250, 0.07), transparent 40%),
+                var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--mono); }
+
+  /* Top Command Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(6, 9, 19, 0.86);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-logo {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(16, 185, 129, 0.18));
+    border: 1px solid rgba(34, 211, 238, 0.4);
+    display: grid;
+    place-items: center;
+    color: var(--cyan);
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .node-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--cyan);
+    background: rgba(34, 211, 238, 0.1);
+    border: 1px solid rgba(34, 211, 238, 0.25);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .nav-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(15, 23, 42, 0.8);
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+  }
+  .nav-tab {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    padding: 6px 14px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .nav-tab:hover { color: var(--text); background: rgba(148, 163, 184, 0.08); }
+  .nav-tab.active {
+    background: linear-gradient(180deg, rgba(34, 211, 238, 0.16), rgba(34, 211, 238, 0.08));
+    color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.35);
+  }
+  .tab-count {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text);
+  }
+  .tab-count.alert { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    color: #6ee7b7;
+  }
+  .live-pill.offline {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.35);
+    color: #fda4af;
+  }
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+    animation: pulse 2s infinite;
+  }
+  .live-pill.offline .pulse-dot { background: var(--rose); animation: none; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+    70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+  }
+  .meta-chip {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 4px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+  }
+
+  /* Buttons */
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card);
+    color: var(--text);
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .btn:hover { background: var(--bg-card-hover); border-color: rgba(148, 163, 184, 0.45); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-emerald {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #6ee7b7;
+  }
+  .btn-emerald:hover { background: rgba(16, 185, 129, 0.28); }
+  .btn-amber {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.4);
+    color: #fcd34d;
+  }
+  .btn-amber:hover { background: rgba(245, 158, 11, 0.25); }
+  .btn-cyan {
+    background: rgba(34, 211, 238, 0.14);
+    border-color: rgba(34, 211, 238, 0.4);
+    color: #67e8f9;
+  }
+  .btn-cyan:hover { background: rgba(34, 211, 238, 0.24); }
+  .btn-rose {
+    background: rgba(244, 63, 94, 0.15);
+    border-color: rgba(244, 63, 94, 0.38);
+    color: #fda4af;
+  }
+  .btn-rose:hover { background: rgba(244, 63, 94, 0.25); }
+
+  /* Layout */
+  .container {
+    max-width: 1460px;
+    margin: 0 auto;
+    padding: 20px 24px 48px;
+  }
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .grid-2-asym {
+    display: grid;
+    grid-template-columns: 1.25fr 0.75fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 1100px) {
+    .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2, .grid-2-asym { grid-template-columns: 1fr; }
+    .topbar { height: auto; padding: 10px 16px; flex-wrap: wrap; }
+  }
+
+  /* Cards */
+  .card {
+    background: linear-gradient(180deg, rgba(16, 25, 44, 0.96), rgba(11, 18, 33, 0.98));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
+  }
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: 0.01em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-sub { font-size: 12px; color: var(--text-muted); }
+
+  /* KPI Cards */
+  .kpi { position: relative; overflow: hidden; }
+  .kpi::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent, var(--cyan));
+    opacity: 0.8;
+  }
+  .kpi-label { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+  .kpi-val {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    margin: 4px 0 2px;
+    line-height: 1.15;
+  }
+  .kpi-foot { font-size: 12px; color: var(--text-dim); }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+  .b-ok { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.3); }
+  .b-warn { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+  .b-crit { background: rgba(244, 63, 94, 0.18); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.38); }
+  .b-info { background: rgba(34, 211, 238, 0.14); color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.3); }
+  .b-muted { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.22); }
+  .b-violet { background: rgba(167, 139, 250, 0.16); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.34); }
+
+  /* Charts */
+  .chart-wrap {
+    width: 100%;
+    height: 185px;
+    position: relative;
+  }
+  .chart-wrap svg { width: 100%; height: 100%; display: block; }
+  .chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .legend-swatch { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+
+  .pill-select {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pill-btn {
+    border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.7);
+    color: var(--text-muted);
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-family: var(--mono);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .pill-btn.active {
+    background: rgba(34, 211, 238, 0.18);
+    border-color: rgba(34, 211, 238, 0.45);
+    color: #fff;
+  }
+
+  /* Container & Probe Cards */
+  .sub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 12px;
+  }
+  .mini-card {
+    background: rgba(8, 13, 25, 0.78);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .mini-card:hover { border-color: var(--border-strong); }
+  .bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.14);
+    overflow: hidden;
+    margin: 8px 0 6px;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.35s ease;
+  }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th {
+    text-align: left;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-dim);
+    font-weight: 600;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  td {
+    padding: 9px 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+    vertical-align: middle;
+  }
+  tbody tr { transition: background 0.12s; }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr.clickable:hover { background: rgba(34, 211, 238, 0.06); }
+  tbody tr.selected { background: rgba(34, 211, 238, 0.12); }
+
+  /* Timeline */
+  .timeline { display: flex; flex-direction: column; gap: 10px; max-height: 360px; overflow-y: auto; }
+  .tl-item {
+    display: flex;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(8, 13, 25, 0.65);
+    border: 1px solid var(--border);
+  }
+  .tl-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0; }
+  .tl-body { min-width: 0; flex: 1; }
+  .tl-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .tl-detail { font-size: 12px; color: var(--text-muted); margin-top: 3px; word-break: break-word; }
+
+  /* Incidents Split View */
+  .split-incidents {
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 1100px) { .split-incidents { grid-template-columns: 1fr; } }
+
+  /* Log Console */
+  .log-console {
+    background: #04070f;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    max-height: 290px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .log-line { padding: 1px 0; }
+  .tok-redacted {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fcd34d;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-weight: 700;
+  }
+  .tok-fatal { color: #fb7185; font-weight: 700; }
+  .tok-error { color: #fca5a5; }
+  .tok-warn { color: #fde68a; }
+  .tmpl-var {
+    background: rgba(34, 211, 238, 0.14);
+    color: #67e8f9;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .tmpl-wild {
+    background: rgba(167, 139, 250, 0.18);
+    color: #ddd6fe;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+
+  /* Inputs */
+  .input {
+    background: #070d1b;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    padding: 7px 11px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    outline: none;
+  }
+  .input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.18); }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 15, 0.72);
+    backdrop-filter: blur(6px);
+    display: none;
+    place-items: center;
+    z-index: 60;
+  }
+  .modal-backdrop.open { display: grid; }
+  .modal {
+    width: min(440px, 92vw);
+    background: var(--bg-card);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+  .field label { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+
+  /* Toast */
+  .toast-stack {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .toast {
+    background: #0f1c33;
+    border: 1px solid rgba(34, 211, 238, 0.4);
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+    animation: slideIn 0.2s ease;
+  }
+  .toast.err { border-color: rgba(244, 63, 94, 0.55); color: #fecdd3; }
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  details summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 6px 0;
+    user-select: none;
+  }
+  pre.json-box {
+    background: #04070f;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    max-height: 200px;
+    overflow: auto;
+    color: #cbd5e1;
+  }
+  .empty {
+    color: var(--text-dim);
+    text-align: center;
+    padding: 26px 12px;
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path d="m9 12 2 2 4-4"/>
+      </svg>
+    </div>
+    <div class="brand-title">
+      aegisd
+      <span class="node-pill" id="nodeName">loading...</span>
+    </div>
+  </div>
+
+  <nav class="nav-tabs" aria-label="Dashboard sections">
+    <button class="nav-tab active" data-tab="overview">Overview</button>
+    <button class="nav-tab" data-tab="incidents">
+      Incidents <span class="tab-count" id="tabIncCount">0</span>
+    </button>
+    <button class="nav-tab" data-tab="templates">
+      Drain Templates <span class="tab-count" id="tabTmplCount">0</span>
+    </button>
+    <button class="nav-tab" data-tab="rules">Rules &amp; Snoozes</button>
+  </nav>
+
+  <div class="topbar-right">
+    <span class="meta-chip" id="modeBadge">LIVE</span>
+    <span class="meta-chip" id="rssBadge">RSS --</span>
+    <span class="live-pill" id="sseStatus"><span class="pulse-dot"></span><span>LIVE SSE</span></span>
+    <button class="btn btn-amber" id="openSnoozeBtn">+ Snooze</button>
+  </div>
+</header>
+
+<main class="container">
+  <!-- TAB 1: OVERVIEW -->
+  <section class="view active" id="view-overview">
+    <div class="grid-4">
+      <div class="card kpi" id="kpiActiveCard" style="--accent: var(--emerald);">
+        <div class="kpi-label">Active Incidents</div>
+        <div class="kpi-val tabular" id="kpiActive">0</div>
+        <div class="kpi-foot" id="kpiActiveFoot">All targets nominal</div>
+      </div>
+      <div class="card kpi" style="--accent: var(--cyan);">
+        <div class="kpi-label">Learned Drain Templates</div>
+        <div class="kpi-val tabular" id="kpiTemplates">0</div>
+        <div class="kpi-foot" id="kpiMetricsFoot">0 metric points stored</div>
+      </div>
+      <div class="card kpi" style="--accent: var(--violet);">
+        <div class="kpi-label">Healing Actions Audited</div>
+        <div class="kpi-val tabular" id="kpiHeals">0</div>
+        <div class="kpi-foot" id="kpiHealsFoot">Capture-before-heal enforced</div>
+      </div>
+      <div class="card kpi" style="--accent: var(--amber);">
+        <div class="kpi-label">Noise Guardrails</div>
+        <div class="kpi-val tabular" id="kpiGuards">0</div>
+        <div class="kpi-foot" id="kpiGuardsFoot">0 snoozes · 0 marked normal</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Host Resource Telemetry</div>
+            <div class="card-sub" id="hostSub">CPU, RAM, and Disk / live series</div>
+          </div>
+          <span class="meta-chip tabular" id="hostLoadChip">load 1m: --</span>
+        </div>
+        <div class="chart-wrap" id="hostChart"></div>
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--cyan)"></span>CPU <strong class="tabular" id="legCpu">--%</strong></span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>Memory <strong class="tabular" id="legMem">--%</strong></span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--violet)"></span>Disk / <strong class="tabular" id="legDisk">--%</strong></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Container Memory &amp; Predictive OOM Watch</div>
+            <div class="card-sub" id="oomForecastSub">Theil-Sen slope vs container memory limit</div>
+          </div>
+          <div class="pill-select" id="containerSelector"></div>
+        </div>
+        <div class="chart-wrap" id="containerChart"></div>
+        <div class="chart-legend" id="containerChartLegend">
+          <span class="card-sub">Waiting for Docker container metrics...</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2-asym">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Containers &amp; HTTP Health Probes</div>
+          <span class="card-sub" id="targetsSummary">0 targets</span>
+        </div>
+        <div class="sub-grid" id="containersGrid"></div>
+        <div style="height:12px"></div>
+        <div class="sub-grid" id="probesGrid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Live Healing &amp; Audit Timeline</div>
+          <span class="card-sub">Layer 3 deterministic log</span>
+        </div>
+        <div class="timeline" id="healingTimeline"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Recent Incidents</div>
+        <button class="btn" id="viewAllIncBtn">Open Full Forensic View &rarr;</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>State</th>
+              <th>Severity</th>
+              <th>Target</th>
+              <th>Detector</th>
+              <th>Retries</th>
+              <th>Summary</th>
+              <th>Updated</th>
+            </tr>
+          </thead>
+          <tbody id="overviewIncidentsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: INCIDENTS & FORENSICS -->
+  <section class="view" id="view-incidents">
+    <div class="card" style="margin-bottom: 14px; padding: 12px 16px;">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+        <div class="pill-select" id="incStateFilters">
+          <button class="pill-btn active" data-state="all">All</button>
+          <button class="pill-btn" data-state="awaiting_approval">Awaiting Approval</button>
+          <button class="pill-btn" data-state="escalated">Escalated</button>
+          <button class="pill-btn" data-state="cooldown">Cooldown / Healed</button>
+          <button class="pill-btn" data-state="resolved">Resolved</button>
+        </div>
+        <input type="search" id="incSearchInput" class="input" placeholder="Filter by target, detector, or summary..." style="width: 280px;" />
+      </div>
+    </div>
+
+    <div class="split-incidents">
+      <div class="card" style="padding: 12px;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>State</th>
+                <th>Target</th>
+                <th>Detector</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody id="incidentsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="forensicPane">
+        <div class="empty">Select an incident on the left to inspect its redacted Forensic Bundle, audit trail, and remediation controls.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: DRAIN TEMPLATES -->
+  <section class="view" id="view-templates">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Drain Online Log Templates (SQLite FTS5)</div>
+          <div class="card-sub">Search across learned structural templates without scanning raw gigabyte logs</div>
+        </div>
+        <input type="search" id="tmplSearchInput" class="input" placeholder="FTS5 search (e.g. deadlock, timeout, payment)..." style="width: 320px;" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Count</th>
+              <th>EWMA Rate</th>
+              <th>Template Pattern</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="templatesTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: RULES & SNOOZES -->
+  <section class="view" id="view-rules">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Active Deploy Snoozes</div>
+          <button class="btn btn-amber" id="openSnoozeBtn2">+ New Snooze</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Target</th><th>Reason</th><th>Expires</th><th></th></tr>
+            </thead>
+            <tbody id="snoozesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Suppressed Patterns ([Tandai Normal])</div>
+          <span class="card-sub">Human-in-the-loop anti-noise filters</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Target</th><th>Detector</th><th>Hash</th><th>Reason</th><th></th></tr>
+            </thead>
+            <tbody id="suppressionsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Configured Self-Healing Playbooks</div>
+        <span class="card-sub">Progressive trust: observe &rarr; approve &rarr; auto</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Playbook ID</th><th>Mode</th><th>Target Pattern</th><th>Trigger Detector</th><th>Static Action</th></tr>
+          </thead>
+          <tbody id="playbooksTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Quick Snooze Modal -->
+<div class="modal-backdrop" id="snoozeModal">
+  <div class="modal">
+    <div class="card-header" style="margin-bottom:14px;">
+      <div class="card-title">Create Deploy / Maintenance Snooze</div>
+      <button class="btn" id="closeSnoozeModal">&times;</button>
+    </div>
+    <div class="field">
+      <label for="snTarget">Target (`*` for global deploy snooze, or container name)</label>
+      <input id="snTarget" class="input mono" value="*" />
+    </div>
+    <div class="field">
+      <label for="snDuration">Duration</label>
+      <div style="display:flex; gap:6px; margin-bottom:6px;">
+        <button type="button" class="pill-btn" data-dur="15m">15m</button>
+        <button type="button" class="pill-btn active" data-dur="30m">30m</button>
+        <button type="button" class="pill-btn" data-dur="1h">1h</button>
+        <button type="button" class="pill-btn" data-dur="4h">4h</button>
+      </div>
+      <input id="snDuration" class="input mono" value="30m" />
+    </div>
+    <div class="field">
+      <label for="snReason">Reason</label>
+      <input id="snReason" class="input" placeholder="e.g. releasing v1.5" value="manual maintenance" />
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+      <button class="btn" id="cancelSnoozeBtn">Cancel</button>
+      <button class="btn btn-amber" id="submitSnoozeBtn">Activate Snooze</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-stack" id="toastStack"></div>
+
+<script>
+(() => {
+  const state = {
+    overview: null,
+    activeTab: 'overview',
+    selectedContainer: null,
+    incStateFilter: 'all',
+    incSearch: '',
+    selectedIncidentId: null,
+    selectedDetail: null,
+    tmplSearch: '',
+    authToken: new URLSearchParams(window.location.search).get('token') || '',
+  };
+
+  function apiHeaders(extra = {}) {
+    const h = { ...extra };
+    if (state.authToken) h['Authorization'] = `Bearer ${state.authToken}`;
+    return h;
+  }
+
+  async function apiFetch(url, opts = {}) {
+    const res = await fetch(url, { ...opts, headers: apiHeaders(opts.headers || {}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function escHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function fmtTime(unixSecs) {
+    if (!unixSecs) return '--';
+    return new Date(unixSecs * 1000).toLocaleTimeString([], { hour12: false });
+  }
+
+  function fmtDateTime(unixSecs) {
+    if (!unixSecs) return '--';
+    return new Date(unixSecs * 1000).toLocaleString([], { hour12: false });
+  }
+
+  function toast(msg, isErr = false) {
+    const el = document.createElement('div');
+    el.className = 'toast' + (isErr ? ' err' : '');
+    el.textContent = msg;
+    document.getElementById('toastStack').appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  function stateBadge(st) {
+    const map = {
+      awaiting_approval: ['b-warn', 'AWAITING APPROVAL'],
+      escalated: ['b-crit', 'ESCALATED'],
+      healing: ['b-info', 'HEALING'],
+      cooldown: ['b-ok', 'HEALED / COOLDOWN'],
+      resolved: ['b-muted', 'RESOLVED'],
+      opened: ['b-info', 'OPENED'],
+    };
+    const [cls, label] = map[st] || ['b-muted', st];
+    return `<span class="badge ${cls}">${escHtml(label)}</span>`;
+  }
+
+  function sevBadge(sev) {
+    const map = { critical: 'b-crit', high: 'b-warn', medium: 'b-info', low: 'b-muted' };
+    return `<span class="badge ${map[sev] || 'b-muted'}">${escHtml(sev)}</span>`;
+  }
+
+  function modeBadge(mode) {
+    const map = { auto: 'b-info', approve: 'b-warn', observe: 'b-muted' };
+    return `<span class="badge ${map[mode] || 'b-muted'}">${escHtml(mode)}</span>`;
+  }
+
+  function highlightLogLine(line) {
+    let html = escHtml(line);
+    html = html.replace(/\[REDACTED\]/g, '<span class="tok-redacted">[REDACTED]</span>');
+    if (/\b(FATAL|PANIC|CRIT|CRITICAL)\b/i.test(line)) {
+      return `<div class="log-line tok-fatal">${html}</div>`;
+    }
+    if (/\b(ERROR|ERR)\b/i.test(line)) {
+      return `<div class="log-line tok-error">${html}</div>`;
+    }
+    if (/\b(WARN|WARNING)\b/i.test(line)) {
+      return `<div class="log-line tok-warn">${html}</div>`;
+    }
+    return `<div class="log-line">${html}</div>`;
+  }
+
+  function highlightTemplate(text) {
+    let html = escHtml(text);
+    html = html.replace(/&lt;(IP|NUM|TS|UUID|HEX|PATH)&gt;/g, '<span class="tmpl-var">&lt;$1&gt;</span>');
+    html = html.replace(/&lt;\*&gt;/g, '<span class="tmpl-wild">&lt;*&gt;</span>');
+    return html;
+  }
+
+  // Responsive SVG Line + Area Chart Renderer (Zero external deps!)
+  function renderMultiChart(containerEl, seriesList, opts = {}) {
+    const W = 560, H = 180;
+    const padL = 38, padR = 12, padT = 12, padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const allVals = seriesList.flatMap(s => s.points.map(p => p[1]));
+    if (opts.limitLine && opts.limitLine > 0) allVals.push(opts.limitLine);
+    const maxVal = opts.fixedMax || Math.max(10, ...allVals) * 1.1;
+    const minVal = opts.fixedMin ?? 0;
+    const spanY = Math.max(0.001, maxVal - minVal);
+
+    let grid = '';
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (plotH * i) / 4;
+      const label = (maxVal - (spanY * i) / 4).toFixed(opts.decimals ?? 0) + (opts.unit || '');
+      grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3,4"/>`;
+      grid += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">${escHtml(label)}</text>`;
+    }
+
+    let limitSvg = '';
+    if (opts.limitLine && opts.limitLine > 0) {
+      const ly = padT + plotH - ((opts.limitLine - minVal) / spanY) * plotH;
+      limitSvg = `
+        <line x1="${padL}" y1="${ly}" x2="${W - padR}" y2="${ly}" stroke="#f43f5e" stroke-width="1.4" stroke-dasharray="5,4"/>
+        <text x="${W - padR - 4}" y="${Math.max(12, ly - 5)}" text-anchor="end" fill="#fda4af" font-size="10" font-family="monospace">LIMIT ${opts.limitLine.toFixed(0)}${opts.unit || ''}</text>
+      `;
+    }
+
+    let defs = '<defs>';
+    let paths = '';
+    seriesList.forEach((s, idx) => {
+      if (!s.points.length) return;
+      const pts = s.points;
+      const n = pts.length;
+      const coords = pts.map((p, i) => {
+        const x = n === 1 ? padL + plotW : padL + (plotW * i) / (n - 1);
+        const y = padT + plotH - ((Math.max(minVal, Math.min(maxVal, p[1])) - minVal) / spanY) * plotH;
+        return [x, y];
+      });
+      const d = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ');
+      const gradId = `g_${containerEl.id}_${idx}`;
+      defs += `<linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${s.color}" stop-opacity="0.26"/>
+        <stop offset="100%" stop-color="${s.color}" stop-opacity="0.0"/>
+      </linearGradient>`;
+      if (s.area) {
+        const areaD = `${d} L${coords[coords.length - 1][0].toFixed(1)},${padT + plotH} L${coords[0][0].toFixed(1)},${padT + plotH} Z`;
+        paths += `<path d="${areaD}" fill="url(#${gradId})"/>`;
+      }
+      paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      const last = coords[coords.length - 1];
+      paths += `<circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.2" fill="${s.color}"/>`;
+    });
+    defs += '</defs>';
+
+    // Time ticks from first non-empty series
+    const refSeries = seriesList.find(s => s.points.length > 0);
+    let xTicks = '';
+    if (refSeries) {
+      const pts = refSeries.points;
+      const firstT = fmtTime(pts[0][0]);
+      const midT = fmtTime(pts[Math.floor(pts.length / 2)][0]);
+      const lastT = fmtTime(pts[pts.length - 1][0]);
+      xTicks = `
+        <text x="${padL}" y="${H - 4}" fill="#64748b" font-size="10" font-family="monospace">${firstT}</text>
+        <text x="${padL + plotW / 2}" y="${H - 4}" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">${midT}</text>
+        <text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">${lastT}</text>
+      `;
+    }
+
+    containerEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${defs}${grid}${limitSvg}${paths}${xTicks}</svg>`;
+  }
+
+  function renderMiniSpark(points, color) {
+    if (!points || points.length < 2) return '';
+    const W = 120, H = 26;
+    const vals = points.map(p => p[1]);
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const span = Math.max(0.01, max - min);
+    const d = points.map((p, i) => {
+      const x = (W * i) / (points.length - 1);
+      const y = H - 3 - ((p[1] - min) / span) * (H - 6);
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+  }
+
+  function renderOverview() {
+    const ov = state.overview;
+    if (!ov) return;
+
+    document.getElementById('nodeName').textContent = ov.node_name;
+    const modeEl = document.getElementById('modeBadge');
+    modeEl.textContent = ov.dry_run ? 'DRY-RUN' : 'ARMED';
+    modeEl.style.color = ov.dry_run ? '#fcd34d' : '#6ee7b7';
+    if (ov.process_rss_mb != null) {
+      document.getElementById('rssBadge').textContent = `WEB RSS ${ov.process_rss_mb.toFixed(1)} MB`;
+    }
+
+    const activeCount = ov.stats.active_incidents_count;
+    const awaitingCount = ov.recent_incidents.filter(i => i.state === 'awaiting_approval').length;
+    document.getElementById('kpiActive').textContent = activeCount;
+    const kpiActiveCard = document.getElementById('kpiActiveCard');
+    kpiActiveCard.style.setProperty('--accent', activeCount > 0 ? (awaitingCount > 0 ? 'var(--amber)' : 'var(--rose)') : 'var(--emerald)');
+    document.getElementById('kpiActiveFoot').textContent =
+      awaitingCount > 0 ? `${awaitingCount} awaiting human approval` :
+      activeCount > 0 ? `${ov.stats.total_incidents_count} total incidents recorded` : 'All monitored targets healthy';
+
+    document.getElementById('kpiTemplates').textContent = ov.stats.templates_count;
+    document.getElementById('kpiMetricsFoot').textContent = `${ov.stats.metric_samples_count} telemetry points in WAL`;
+    document.getElementById('kpiHeals').textContent = ov.healing_timeline.length;
+    const okHeals = ov.healing_timeline.filter(h => h.outcome === 'success').length;
+    document.getElementById('kpiHealsFoot').textContent = `${okHeals} verified recoveries logged`;
+    document.getElementById('kpiGuards').textContent = ov.stats.active_snoozes_count + ov.stats.suppressed_patterns_count;
+    document.getElementById('kpiGuardsFoot').textContent = `${ov.stats.active_snoozes_count} snoozes · ${ov.stats.suppressed_patterns_count} marked normal`;
+
+    const tabInc = document.getElementById('tabIncCount');
+    tabInc.textContent = activeCount;
+    tabInc.className = 'tab-count' + (activeCount > 0 ? ' alert' : '');
+    document.getElementById('tabTmplCount').textContent = ov.stats.templates_count;
+
+    // Host Telemetry Chart
+    document.getElementById('hostLoadChip').textContent = `load 1m: ${ov.host.load_1m.toFixed(2)}`;
+    document.getElementById('legCpu').textContent = `${ov.host.cpu_percent.toFixed(1)}%`;
+    document.getElementById('legMem').textContent = `${ov.host.memory_percent.toFixed(1)}%`;
+    document.getElementById('legDisk').textContent = `${ov.host.disk_percent.toFixed(1)}%`;
+    renderMultiChart(
+      document.getElementById('hostChart'),
+      [
+        { points: ov.host.cpu_series, color: '#22d3ee', area: true },
+        { points: ov.host.memory_series, color: '#f59e0b', area: false },
+        { points: ov.host.disk_series, color: '#a78bfa', area: false },
+      ],
+      { fixedMax: 100, unit: '%', decimals: 0 }
+    );
+
+    // Container Memory & Predictive OOM Chart
+    const cList = ov.containers || [];
+    if (cList.length > 0) {
+      if (!state.selectedContainer || !cList.some(c => c.name === state.selectedContainer)) {
+        const leakCandidate = cList.find(c => c.oom_eta_hours != null) || cList[0];
+        state.selectedContainer = leakCandidate.name;
+      }
+      const selEl = document.getElementById('containerSelector');
+      selEl.innerHTML = cList.map(c =>
+        `<button class="pill-btn ${c.name === state.selectedContainer ? 'active' : ''}" data-cname="${escHtml(c.name)}">${escHtml(c.name)}</button>`
+      ).join('');
+      selEl.querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => { state.selectedContainer = btn.dataset.cname; renderOverview(); };
+      });
+
+      const cur = cList.find(c => c.name === state.selectedContainer) || cList[0];
+      renderMultiChart(
+        document.getElementById('containerChart'),
+        [{ points: cur.mem_series_mb, color: cur.oom_eta_hours != null ? '#f43f5e' : '#10b981', area: true }],
+        { limitLine: cur.mem_limit_mb > 0 ? cur.mem_limit_mb : null, unit: 'M', decimals: 0 }
+      );
+      const legendEl = document.getElementById('containerChartLegend');
+      let etaHtml = '<span class="badge b-ok">STABLE MEMORY</span>';
+      if (cur.oom_slope_mb_per_sec != null && cur.oom_eta_hours != null) {
+        const cls = cur.oom_eta_hours <= 4.0 ? 'b-crit' : 'b-warn';
+        etaHtml = `<span class="badge ${cls}">+${cur.oom_slope_mb_per_sec.toFixed(2)} MB/s · OOM ETA ${cur.oom_eta_hours.toFixed(2)}h · R²=${(cur.oom_r_squared || 0).toFixed(2)}</span>`;
+      }
+      legendEl.innerHTML = `
+        <span class="legend-item mono">${escHtml(cur.name)}: <strong>${cur.mem_mb.toFixed(1)}</strong> / ${cur.mem_limit_mb.toFixed(0)} MB (${cur.mem_percent.toFixed(1)}%)</span>
+        ${etaHtml}
+      `;
+    } else {
+      document.getElementById('containerChart').innerHTML = '<div class="empty">No container memory series recorded yet.</div>';
+    }
+
+    // Containers & HTTP Probes Grid
+    document.getElementById('targetsSummary').textContent = `${cList.length} containers · ${ov.http_probes.length} probes`;
+    const cGrid = document.getElementById('containersGrid');
+    cGrid.innerHTML = cList.length ? cList.map(c => {
+      const pct = Math.min(100, Math.max(0, c.mem_percent));
+      const fillCol = pct >= 80 ? 'var(--rose)' : pct >= 55 ? 'var(--amber)' : 'var(--emerald)';
+      const stCls = c.status === 'escalated' ? 'b-crit' : c.status === 'awaiting_approval' ? 'b-warn' : c.status === 'healed' ? 'b-info' : 'b-ok';
+      return `
+        <div class="mini-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <strong class="mono" style="font-size:13px;">${escHtml(c.name)}</strong>
+            <span class="badge ${stCls}">${escHtml(c.status)}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%; background:${fillCol};"></div></div>
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--text-muted);" class="tabular">
+            <span>RAM ${c.mem_mb.toFixed(1)}/${c.mem_limit_mb.toFixed(0)} MB</span>
+            <span>CPU ${c.cpu_percent.toFixed(1)}%</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
+            ${c.oom_eta_hours != null ? `<span class="badge b-warn">ETA ${c.oom_eta_hours.toFixed(2)}h</span>` : `<span class="card-sub">${c.active_incidents} active inc</span>`}
+            ${renderMiniSpark(c.mem_series_mb, fillCol)}
+          </div>
+        </div>
+      `;
+    }).join('') : '<div class="empty">No monitored containers in telemetry yet.</div>';
+
+    const pGrid = document.getElementById('probesGrid');
+    pGrid.innerHTML = ov.http_probes.map(p => {
+      const okBadge = p.ok === true ? '<span class="badge b-ok">200 OK</span>' :
+                      p.ok === false ? '<span class="badge b-crit">FAILED</span>' :
+                      '<span class="badge b-muted">PENDING</span>';
+      return `
+        <div class="mini-card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong class="mono" style="font-size:12px;">HTTP ${escHtml(p.check_name)}</strong>
+            ${okBadge}
+          </div>
+          <div class="card-sub mono" style="margin:4px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.url)}</div>
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="tabular" style="font-size:12px; color:var(--text-muted);">Latency: <strong>${p.latency_ms != null ? p.latency_ms.toFixed(1) + ' ms' : '--'}</strong></span>
+            ${renderMiniSpark(p.latency_series, p.ok === false ? '#f43f5e' : '#22d3ee')}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Healing Timeline
+    const tl = document.getElementById('healingTimeline');
+    tl.innerHTML = ov.healing_timeline.length ? ov.healing_timeline.map(h => {
+      const dotCol = h.outcome === 'success' ? 'var(--emerald)' : h.outcome === 'blocked_circuit' ? 'var(--rose)' : 'var(--amber)';
+      const outBadge = h.outcome === 'success' ? 'b-ok' : h.outcome === 'blocked_circuit' ? 'b-crit' : 'b-warn';
+      return `
+        <div class="tl-item">
+          <span class="tl-dot" style="background:${dotCol}"></span>
+          <div class="tl-body">
+            <div class="tl-top">
+              <span><strong class="mono">${escHtml(h.target)}</strong> · ${escHtml(h.action_type)}</span>
+              <span class="mono" style="color:var(--text-dim)">${fmtTime(h.executed_at)}</span>
+            </div>
+            <div style="margin-top:4px; display:flex; gap:6px; flex-wrap:wrap;">
+              <span class="badge ${outBadge}">${escHtml(h.outcome)}</span>
+              <span class="badge b-muted">by ${escHtml(h.approved_by || 'policy')}</span>
+              ${h.dry_run ? '<span class="badge b-warn">dry-run</span>' : ''}
+            </div>
+            ${h.details ? `<div class="tl-detail">${escHtml(h.details)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('') : '<div class="empty">No healing actions audited yet.</div>';
+
+    // Overview Recent Incidents Table
+    const incBody = document.getElementById('overviewIncidentsBody');
+    incBody.innerHTML = ov.recent_incidents.length ? ov.recent_incidents.slice(0, 12).map(inc => `
+      <tr class="clickable" data-inc-id="${escHtml(inc.id)}">
+        <td>${stateBadge(inc.state)}</td>
+        <td>${sevBadge(inc.severity)}</td>
+        <td class="mono">${escHtml(inc.target)}</td>
+        <td class="mono" style="color:var(--cyan)">${escHtml(inc.detector)}</td>
+        <td class="tabular">${inc.retry_count}</td>
+        <td>${escHtml(inc.summary)}</td>
+        <td class="mono" style="color:var(--text-dim)">${fmtTime(inc.updated_at)}</td>
+      </tr>
+    `).join('') : '<tr><td colspan="7" class="empty">No incidents recorded yet.</td></tr>';
+
+    incBody.querySelectorAll('tr[data-inc-id]').forEach(row => {
+      row.onclick = () => {
+        switchTab('incidents');
+        selectIncident(row.dataset.incId);
+      };
+    });
+
+    // Also update Incidents & Playbooks tables smoothly
+    renderIncidentsTable();
+    renderPlaybooksTable();
+    renderSnoozesAndSuppressions();
+  }
+
+  function renderIncidentsTable() {
+    const ov = state.overview;
+    if (!ov) return;
+    const q = state.incSearch.trim().toLowerCase();
+    const list = ov.recent_incidents.filter(inc => {
+      if (state.incStateFilter !== 'all' && inc.state !== state.incStateFilter) return false;
+      if (q && !(`${inc.target} ${inc.detector} ${inc.summary} ${inc.id}`).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const body = document.getElementById('incidentsTableBody');
+    body.innerHTML = list.length ? list.map(inc => `
+      <tr class="clickable ${inc.id === state.selectedIncidentId ? 'selected' : ''}" data-inc-id="${escHtml(inc.id)}">
+        <td>${stateBadge(inc.state)}</td>
+        <td class="mono">${escHtml(inc.target)}</td>
+        <td class="mono" style="color:var(--cyan)">${escHtml(inc.detector)}</td>
+        <td>${escHtml(inc.summary)}</td>
+      </tr>
+    `).join('') : '<tr><td colspan="4" class="empty">No matching incidents.</td></tr>';
+
+    body.querySelectorAll('tr[data-inc-id]').forEach(r => {
+      r.onclick = () => selectIncident(r.dataset.incId);
+    });
+
+    if (!state.selectedIncidentId && list.length > 0 && state.activeTab === 'incidents') {
+      selectIncident(list[0].id);
+    }
+  }
+
+  async function selectIncident(id) {
+    state.selectedIncidentId = id;
+    renderIncidentsTable();
+    const pane = document.getElementById('forensicPane');
+    pane.innerHTML = '<div class="empty">Loading redacted Forensic Bundle...</div>';
+    try {
+      const detail = await apiFetch(`/api/incidents/${encodeURIComponent(id)}`);
+      state.selectedDetail = detail;
+      renderForensicPane(detail);
+    } catch (err) {
+      pane.innerHTML = `<div class="empty" style="color:var(--rose)">Failed to load incident: ${escHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderForensicPane(detail) {
+    const { incident: inc, forensic_bundle: bundle, healing_audit_log: audits, pending_approval: pending } = detail;
+    const pane = document.getElementById('forensicPane');
+
+    const logsHtml = bundle && bundle.recent_logs.length
+      ? bundle.recent_logs.map(highlightLogLine).join('')
+      : '<div class="card-sub">No recent logs captured.</div>';
+
+    const aiHtml = bundle && bundle.ai_explanation ? `
+      <div style="margin: 12px 0; padding: 11px 13px; border-radius: 9px; background: rgba(167,139,250,0.1); border: 1px solid rgba(167,139,250,0.34);">
+        <div style="font-size:11px; font-weight:700; color:#ddd6fe; margin-bottom:4px;">LAYER 2 AI ROOT-CAUSE HINT</div>
+        <div style="font-size:13px;">${escHtml(bundle.ai_explanation)}</div>
+      </div>
+    ` : '';
+
+    const auditsHtml = audits && audits.length ? audits.map(a => `
+      <div class="tl-item" style="margin-bottom:6px;">
+        <span class="tl-dot" style="background:${a.outcome === 'success' ? 'var(--emerald)' : a.outcome === 'blocked_circuit' ? 'var(--rose)' : 'var(--amber)'}"></span>
+        <div class="tl-body">
+          <div class="tl-top">
+            <span class="mono">${escHtml(a.playbook_id)} · ${escHtml(a.action_type)}</span>
+            <span class="mono" style="color:var(--text-dim)">${fmtDateTime(a.executed_at)}</span>
+          </div>
+          <div class="tl-detail">outcome=<strong>${escHtml(a.outcome)}</strong> · by=${escHtml(a.approved_by || '-')} ${a.details ? '— ' + escHtml(a.details) : ''}</div>
+        </div>
+      </div>
+    `).join('') : '<div class="card-sub">No healing executions recorded for this incident.</div>';
+
+    pane.innerHTML = `
+      <div class="card-header" style="margin-bottom:8px;">
+        <div>
+          <div class="card-title">${escHtml(inc.target)} · <span class="mono" style="color:var(--cyan)">${escHtml(inc.detector)}</span></div>
+          <div class="card-sub mono">${escHtml(inc.id)}</div>
+        </div>
+        <div style="display:flex; gap:6px;">${stateBadge(inc.state)} ${sevBadge(inc.severity)}</div>
+      </div>
+
+      <p style="margin-bottom: 12px; font-size: 13px;">${escHtml(inc.summary)}</p>
+
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+        ${pending ? `<button class="btn btn-emerald" id="actApprove">Approve Fix</button>` : ''}
+        <button class="btn btn-amber" id="actSnooze">Snooze 1h</button>
+        <button class="btn btn-cyan" id="actMarkNormal">Tandai Normal</button>
+        <button class="btn" id="actResolve">Resolve &amp; Reset Circuit</button>
+        <button class="btn" id="actCopyMd">Copy Forensic MD</button>
+      </div>
+
+      <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--text-muted); margin-bottom:12px;" class="mono">
+        <span>playbook: ${escHtml(inc.playbook_id || 'none')}</span>
+        <span>score: ${Number(inc.anomaly_score).toFixed(2)}</span>
+        <span>retries: ${inc.retry_count}</span>
+        <span>created: ${fmtDateTime(inc.created_at)}</span>
+      </div>
+
+      ${aiHtml}
+
+      <div style="font-size:12px; font-weight:600; margin-bottom:6px; color:var(--amber);">Recent Logs (Secret-Redacted)</div>
+      <div class="log-console">${logsHtml}</div>
+
+      <div style="font-size:12px; font-weight:600; margin:14px 0 6px; color:var(--emerald);">Healing Audit Trail</div>
+      ${auditsHtml}
+
+      ${bundle ? `
+        <details style="margin-top:10px;">
+          <summary>Inspect Metric Context &amp; Process Snapshot JSON</summary>
+          <pre class="json-box">${escHtml(JSON.stringify({ metric_context: bundle.metric_context, process_snapshot: bundle.process_snapshot }, null, 2))}</pre>
+        </details>
+      ` : ''}
+    `;
+
+    const bindAction = (btnId, path, bodyObj) => {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const res = await apiFetch(path, {
+            method: 'POST',
+            headers: bodyObj ? { 'Content-Type': 'application/json' } : {},
+            body: bodyObj ? JSON.stringify(bodyObj) : undefined,
+          });
+          toast(res.message || 'Action completed');
+          await refreshOverviewOnce();
+          await selectIncident(inc.id);
+        } catch (err) {
+          toast(err.message, true);
+          btn.disabled = false;
+        }
+      };
+    };
+
+    bindAction('actApprove', `/api/incidents/${encodeURIComponent(inc.id)}/approve`);
+    bindAction('actSnooze', `/api/incidents/${encodeURIComponent(inc.id)}/snooze`, { duration: '1h' });
+    bindAction('actMarkNormal', `/api/incidents/${encodeURIComponent(inc.id)}/mark-normal`);
+    bindAction('actResolve', `/api/incidents/${encodeURIComponent(inc.id)}/resolve`);
+
+    document.getElementById('actCopyMd').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(detail.export_markdown || '');
+        toast('Copied Forensic Markdown bundle (ready for AGY / Claude Code)');
+      } catch {
+        toast('Clipboard copy blocked by browser context', true);
+      }
+    };
+  }
+
+  async function loadTemplates() {
+    try {
+      const data = await apiFetch(`/api/templates?q=${encodeURIComponent(state.tmplSearch)}&limit=120`);
+      const list = data.templates || [];
+      const maxCount = Math.max(1, ...list.map(t => t.total_count));
+      const body = document.getElementById('templatesTableBody');
+      body.innerHTML = list.length ? list.map(t => `
+        <tr>
+          <td class="mono" style="color:var(--text-muted)">${escHtml(t.source)}</td>
+          <td class="tabular" style="width:110px;">
+            <div><strong>${t.total_count}</strong></div>
+            <div class="bar-track" style="margin:3px 0 0;"><div class="bar-fill" style="width:${(t.total_count / maxCount * 100).toFixed(1)}%; background:var(--cyan);"></div></div>
+          </td>
+          <td class="mono tabular">${Number(t.ewma_rate).toFixed(2)}</td>
+          <td class="mono" style="font-size:12px;">${highlightTemplate(t.template_text)}</td>
+          <td class="mono" style="color:var(--text-dim)">${fmtTime(t.last_seen)}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="5" class="empty">No matching templates found.</td></tr>';
+    } catch (err) {
+      toast('Failed to query templates: ' + err.message, true);
+    }
+  }
+
+  function renderPlaybooksTable() {
+    const ov = state.overview;
+    if (!ov) return;
+    const body = document.getElementById('playbooksTableBody');
+    body.innerHTML = ov.playbooks.length ? ov.playbooks.map(pb => `
+      <tr>
+        <td class="mono"><strong>${escHtml(pb.id)}</strong></td>
+        <td>${modeBadge(pb.mode)}</td>
+        <td class="mono">${escHtml(pb.target_pattern)}</td>
+        <td class="mono" style="color:var(--cyan)">${escHtml(pb.trigger_detector)}</td>
+        <td class="mono">${escHtml(pb.action_type)}</td>
+      </tr>
+    `).join('') : '<tr><td colspan="5" class="empty">No playbooks configured.</td></tr>';
+  }
+
+  async function renderSnoozesAndSuppressions() {
+    if (state.activeTab !== 'rules') return;
+    try {
+      const [snData, supData] = await Promise.all([
+        apiFetch('/api/snoozes'),
+        apiFetch('/api/suppressions'),
+      ]);
+      const snBody = document.getElementById('snoozesTableBody');
+      const snList = snData.snoozes || [];
+      snBody.innerHTML = snList.length ? snList.map(s => `
+        <tr>
+          <td class="mono">${escHtml(s.target)}</td>
+          <td>${escHtml(s.reason || '-')}</td>
+          <td class="mono">${fmtDateTime(s.expires_at)}</td>
+          <td><button class="btn btn-rose" data-del-snooze="${s.id}">Cancel</button></td>
+        </tr>
+      `).join('') : '<tr><td colspan="4" class="empty">No active snoozes.</td></tr>';
+      snBody.querySelectorAll('[data-del-snooze]').forEach(btn => {
+        btn.onclick = async () => {
+          await apiFetch(`/api/snoozes/${btn.dataset.delSnooze}`, { method: 'DELETE' });
+          toast('Snooze cancelled');
+          await refreshOverviewOnce();
+          await renderSnoozesAndSuppressions();
+        };
+      });
+
+      const supBody = document.getElementById('suppressionsTableBody');
+      const supList = supData.suppressions || [];
+      supBody.innerHTML = supList.length ? supList.map(s => `
+        <tr>
+          <td class="mono">${escHtml(s.target)}</td>
+          <td class="mono" style="color:var(--cyan)">${escHtml(s.detector)}</td>
+          <td class="mono">${escHtml(s.pattern_hash.slice(0, 10))}</td>
+          <td>${escHtml(s.reason || '-')}</td>
+          <td><button class="btn btn-rose" data-del-sup="${s.id}">Remove</button></td>
+        </tr>
+      `).join('') : '<tr><td colspan="5" class="empty">No suppressed patterns.</td></tr>';
+      supBody.querySelectorAll('[data-del-sup]').forEach(btn => {
+        btn.onclick = async () => {
+          await apiFetch(`/api/suppressions/${btn.dataset.delSup}`, { method: 'DELETE' });
+          toast('Suppressed pattern removed');
+          await refreshOverviewOnce();
+          await renderSnoozesAndSuppressions();
+        };
+      });
+    } catch (err) {
+      toast('Failed to load rules: ' + err.message, true);
+    }
+  }
+
+  function switchTab(name) {
+    state.activeTab = name;
+    document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
+    if (name === 'templates') loadTemplates();
+    if (name === 'incidents') renderIncidentsTable();
+    if (name === 'rules') renderSnoozesAndSuppressions();
+  }
+
+  async function refreshOverviewOnce() {
+    const ov = await apiFetch('/api/overview');
+    state.overview = ov;
+    renderOverview();
+  }
+
+  function startSse() {
+    const statusEl = document.getElementById('sseStatus');
+    const qs = state.authToken ? `?token=${encodeURIComponent(state.authToken)}` : '';
+    const es = new EventSource(`/api/stream${qs}`);
+    es.addEventListener('overview', (ev) => {
+      try {
+        state.overview = JSON.parse(ev.data);
+        statusEl.className = 'live-pill';
+        statusEl.innerHTML = '<span class="pulse-dot"></span><span>LIVE SSE</span>';
+        renderOverview();
+      } catch {}
+    });
+    es.onerror = () => {
+      statusEl.className = 'live-pill offline';
+      statusEl.innerHTML = '<span class="pulse-dot"></span><span>RECONNECTING</span>';
+    };
+  }
+
+  // Event bindings
+  document.querySelectorAll('.nav-tab').forEach(btn => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+  document.getElementById('viewAllIncBtn').onclick = () => switchTab('incidents');
+
+  document.querySelectorAll('#incStateFilters button').forEach(btn => {
+    btn.onclick = () => {
+      state.incStateFilter = btn.dataset.state;
+      document.querySelectorAll('#incStateFilters button').forEach(b => b.classList.toggle('active', b === btn));
+      renderIncidentsTable();
+    };
+  });
+  document.getElementById('incSearchInput').oninput = (e) => {
+    state.incSearch = e.target.value;
+    renderIncidentsTable();
+  };
+
+  let tmplDebounce = null;
+  document.getElementById('tmplSearchInput').oninput = (e) => {
+    state.tmplSearch = e.target.value;
+    clearTimeout(tmplDebounce);
+    tmplDebounce = setTimeout(loadTemplates, 180);
+  };
+
+  // Snooze modal
+  const modal = document.getElementById('snoozeModal');
+  const openModal = () => modal.classList.add('open');
+  const closeModal = () => modal.classList.remove('open');
+  document.getElementById('openSnoozeBtn').onclick = openModal;
+  document.getElementById('openSnoozeBtn2').onclick = openModal;
+  document.getElementById('closeSnoozeModal').onclick = closeModal;
+  document.getElementById('cancelSnoozeBtn').onclick = closeModal;
+  modal.querySelectorAll('[data-dur]').forEach(btn => {
+    btn.onclick = () => {
+      document.getElementById('snDuration').value = btn.dataset.dur;
+      modal.querySelectorAll('[data-dur]').forEach(b => b.classList.toggle('active', b === btn));
+    };
+  });
+  document.getElementById('submitSnoozeBtn').onclick = async () => {
+    try {
+      const res = await apiFetch('/api/snoozes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target: document.getElementById('snTarget').value.trim() || '*',
+          duration: document.getElementById('snDuration').value.trim(),
+          reason: document.getElementById('snReason').value.trim() || null,
+        }),
+      });
+      toast(res.message || 'Snooze activated');
+      closeModal();
+      await refreshOverviewOnce();
+      await renderSnoozesAndSuppressions();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+
+  // Boot
+  refreshOverviewOnce().catch(err => toast('Initial load failed: ' + err.message, true));
+  startSse();
+})();
+</script>
+</body>
+</html>

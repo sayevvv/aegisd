@@ -68,6 +68,20 @@ pub struct PruneStats {
     pub suppressions_deleted: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentHealingAudit {
+    pub id: i64,
+    pub incident_id: String,
+    pub target: String,
+    pub executed_at: i64,
+    pub playbook_id: String,
+    pub action_type: String,
+    pub dry_run: bool,
+    pub approved_by: Option<String>,
+    pub outcome: HealingOutcome,
+    pub details: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreStats {
     pub templates_count: u64,
@@ -286,7 +300,29 @@ impl AegisStore {
             .map_err(map_sql_err)?
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(map_sql_err)?;
-        Ok(rows)
+        if !rows.is_empty() {
+            return Ok(rows);
+        }
+
+        // Fall back to matching the source name or substring if FTS5 had no token match
+        // (e.g., user searches for a container name like "deadlock" or "nginx").
+        let like_pattern = format!("%{trimmed}%");
+        let mut fallback = conn
+            .prepare(
+                "SELECT id, source, template_hash, template_text, first_seen,
+                        last_seen, total_count, ewma_rate, ewma_var
+                 FROM log_templates
+                 WHERE source LIKE ?1 OR template_text LIKE ?1
+                 ORDER BY total_count DESC, last_seen DESC
+                 LIMIT ?2",
+            )
+            .map_err(map_sql_err)?;
+        let fallback_rows = fallback
+            .query_map(params![like_pattern, limit as i64], map_log_template_row)
+            .map_err(map_sql_err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(map_sql_err)?;
+        Ok(fallback_rows)
     }
 
     // -------------------------------------------------------------------------
@@ -533,6 +569,53 @@ impl AegisStore {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(map_sql_err)?;
         Ok(rows)
+    }
+
+    /// Returns the most recent sample for each `(target, metric_name)` observed since `since_secs`.
+    pub fn latest_metrics_snapshot(&self, since_secs: i64) -> Result<Vec<MetricSample>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT m.ts, m.target, m.metric_name, m.value
+                 FROM metric_samples m
+                 INNER JOIN (
+                     SELECT target, metric_name, MAX(id) AS max_id
+                     FROM metric_samples
+                     WHERE ts >= ?1
+                     GROUP BY target, metric_name
+                 ) latest ON m.id = latest.max_id
+                 ORDER BY m.target ASC, m.metric_name ASC",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map(params![since_secs], |r| {
+                Ok(MetricSample {
+                    timestamp_secs: r.get(0)?,
+                    target: r.get(1)?,
+                    metric_name: r.get(2)?,
+                    value: r.get(3)?,
+                })
+            })
+            .map_err(map_sql_err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(map_sql_err)?;
+        Ok(rows)
+    }
+
+    pub fn delete_snooze(&self, id: i64) -> Result<bool> {
+        let conn = self.lock()?;
+        let changed = conn
+            .execute("DELETE FROM active_snoozes WHERE id = ?1", params![id])
+            .map_err(map_sql_err)?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_suppressed_pattern(&self, id: i64) -> Result<bool> {
+        let conn = self.lock()?;
+        let changed = conn
+            .execute("DELETE FROM suppressed_patterns WHERE id = ?1", params![id])
+            .map_err(map_sql_err)?;
+        Ok(changed > 0)
     }
 
     // -------------------------------------------------------------------------
@@ -817,6 +900,70 @@ impl AegisStore {
                     })
                 },
             )
+            .collect()
+    }
+
+    pub fn list_recent_healing_audits(&self, limit: usize) -> Result<Vec<RecentHealingAudit>> {
+        struct RawRecentAudit {
+            id: i64,
+            incident_id: String,
+            target: String,
+            executed_at: i64,
+            playbook_id: String,
+            action_type: String,
+            dry_run: bool,
+            approved_by: Option<String>,
+            outcome_str: String,
+            details: Option<String>,
+        }
+
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT h.id, h.incident_id, i.target, h.executed_at, h.playbook_id,
+                        h.action_type, h.dry_run, h.approved_by, h.outcome, h.details
+                 FROM healing_audit_log h
+                 INNER JOIN incidents i ON i.id = h.incident_id
+                 ORDER BY h.executed_at DESC, h.id DESC
+                 LIMIT ?1",
+            )
+            .map_err(map_sql_err)?;
+        let raw_rows = stmt
+            .query_map(params![limit as i64], |r| {
+                let dry_run_int: i64 = r.get(6)?;
+                Ok(RawRecentAudit {
+                    id: r.get(0)?,
+                    incident_id: r.get(1)?,
+                    target: r.get(2)?,
+                    executed_at: r.get(3)?,
+                    playbook_id: r.get(4)?,
+                    action_type: r.get(5)?,
+                    dry_run: dry_run_int != 0,
+                    approved_by: r.get(7)?,
+                    outcome_str: r.get(8)?,
+                    details: r.get(9)?,
+                })
+            })
+            .map_err(map_sql_err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(map_sql_err)?;
+
+        raw_rows
+            .into_iter()
+            .map(|row| {
+                Ok(RecentHealingAudit {
+                    id: row.id,
+                    incident_id: row.incident_id,
+                    target: row.target,
+                    executed_at: row.executed_at,
+                    playbook_id: row.playbook_id,
+                    action_type: row.action_type,
+                    dry_run: row.dry_run,
+                    approved_by: row.approved_by,
+                    outcome: HealingOutcome::from_str(&row.outcome_str)?,
+                    details: row.details,
+                })
+            })
             .collect()
     }
 

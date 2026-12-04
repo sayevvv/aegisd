@@ -9,6 +9,7 @@ members = [
     "crates/aegis-heal",
     "crates/aegis-notify",
     "crates/aegis-tui",
+    "crates/aegis-web",
     "crates/aegis-mcp",
     "crates/aegisd",
 ]
@@ -40,9 +41,13 @@ aegis-detect = { path = "crates/aegis-detect" }
 aegis-heal = { path = "crates/aegis-heal" }
 aegis-notify = { path = "crates/aegis-notify" }
 aegis-tui = { path = "crates/aegis-tui" }
+aegis-web = { path = "crates/aegis-web" }
 aegis-mcp = { path = "crates/aegis-mcp" }
 
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tokio = { version = "1.54", features = ["full"] }
+tokio-stream = "0.1"
+tower = "0.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2"

@@ -22,6 +22,7 @@ aegis-mcp = { workspace = true, optional = true }
 aegis-notify.workspace = true
 aegis-store.workspace = true
 aegis-tui.workspace = true
+aegis-web.workspace = true
 bollard.workspace = true
 chrono.workspace = true
 clap.workspace = true

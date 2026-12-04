@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 aegis-core.workspace = true
+aegis-detect.workspace = true
 aegis-heal.workspace = true
 aegis-ingest.workspace = true
 aegis-store.workspace = true

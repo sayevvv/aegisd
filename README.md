@@ -96,8 +96,14 @@ aegisd incidents list --config config.toml
 aegisd incidents show <incident-id> --config config.toml
 aegisd incidents export <incident-id> --format md --config config.toml
 
+# Run daemon + embedded real-time Web Dashboard on localhost:3000
+./target/release/aegisd run --config config.toml --web-bind 127.0.0.1:3000
+
+# Or run the Web Dashboard standalone against an existing SQLite WAL database
+./target/release/aegisd web --config config.toml --bind 127.0.0.1:3000
+
 # Open live terminal dashboard (concurrently safe with SQLite WAL)
-aegisd tui --config config.toml
+./target/release/aegisd tui --config config.toml
 ```
 
 ### 4. Connect Read-Only MCP Server (Antigravity / Claude Code)
@@ -135,10 +141,18 @@ The unit file at `deploy/aegisd.service` enforces `MemoryMax=64M`, `CPUQuota=15%
 
 ## Chaos Engineering Lab
 
-Run all 4 live Docker chaos scenarios end-to-end:
+Run all 4 live Docker chaos scenarios automatically:
 
 ```bash
 ./chaos-lab/run-scenarios.sh
+```
+
+Or launch an interactive live simulation with the **Embedded Web Dashboard** and/or **Terminal TUI**:
+
+```bash
+./chaos-lab/demo-live.sh web   # Opens Web Dashboard at http://127.0.0.1:3000
+./chaos-lab/demo-live.sh tui   # Opens upgraded 4-tab Terminal TUI directly
+./chaos-lab/demo-live.sh both  # Runs Web Dashboard (:3000) + Terminal TUI together
 ```
 
 | Scenario | Fault Injected | Verified Outcome |
@@ -157,7 +171,8 @@ Run all 4 live Docker chaos scenarios end-to-end:
 - `crates/aegis-detect` — Streaming EWMA/Z-Score/CUSUM burst detector, Theil-Sen OOM/Disk forecaster, opt-in Markov & Range-Aware Isolation Forest
 - `crates/aegis-heal` — Alert-storm correlator, sealed `ForensicReceipt` capture-before-heal, circuit breaker, static allowlisted executor, guarded state machine
 - `crates/aegis-notify` — Interactive Telegram long-polling bot, Discord/Slack/generic webhooks, optional Layer 2 Ollama/BYOK explainer
-- `crates/aegis-tui` — Live `ratatui` terminal dashboard with sparklines, FTS5 template search, and incident actions
+- `crates/aegis-tui` — Upgraded 4-tab `ratatui` terminal dashboard (CPU/RAM/Disk gauges, container OOM sparklines, HTTP probes, live healing timeline, FTS5 search, incident actions)
+- `crates/aegis-web` — Single-binary embedded Axum + SSE real-time Web Dashboard (zero CDN deps, interactive charts, Forensic Inspector, Approve/Snooze/Mark Normal/Resolve controls)
 - `crates/aegis-mcp` — Read-only `rmcp` stdio MCP server
 - `crates/aegisd` — Unified CLI binary, daemon runtime, and interactive `init` wizard
 

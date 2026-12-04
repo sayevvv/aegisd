@@ -42,7 +42,7 @@ pub async fn run_tui(config: AegisConfig) -> Result<()> {
         config.general.dry_run,
     ));
 
-    let mut app = TuiApp::new(config.general.node_name.clone(), store, clock, heal_engine);
+    let mut app = TuiApp::new(config, store, clock, heal_engine);
     app.refresh()?;
 
     enable_raw_mode().map_err(AegisError::Io)?;
@@ -83,7 +83,7 @@ async fn run_event_loop(
             }
         }
 
-        if last_refresh.elapsed() >= Duration::from_secs(2) {
+        if last_refresh.elapsed() >= Duration::from_secs(1) {
             let _ = app.refresh();
             last_refresh = tokio::time::Instant::now();
         }

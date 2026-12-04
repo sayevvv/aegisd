@@ -4,6 +4,7 @@ mod commands;
 mod daemon;
 mod init_wizard;
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -42,6 +43,9 @@ enum Command {
         config: PathBuf,
         #[arg(long)]
         dry_run: bool,
+        /// Optional address to also serve the embedded Web Dashboard (e.g. 127.0.0.1:3000)
+        #[arg(long)]
+        web_bind: Option<SocketAddr>,
     },
     /// Temporarily suppress alerts during deploys or maintenance
     Snooze {
@@ -70,6 +74,16 @@ enum Command {
     Tui {
         #[arg(long, short, default_value = "/etc/aegisd/config.toml")]
         config: PathBuf,
+    },
+    /// Launch embedded real-time Web Dashboard reading SQLite WAL
+    Web {
+        #[arg(long, short, default_value = "/etc/aegisd/config.toml")]
+        config: PathBuf,
+        #[arg(long, default_value = "127.0.0.1:3000")]
+        bind: SocketAddr,
+        /// Optional env var holding a bearer token to protect API endpoints
+        #[arg(long)]
+        auth_token_env: Option<String>,
     },
     /// Run read-only MCP server over stdio for AI root-cause investigation
     McpServe {
@@ -129,9 +143,13 @@ async fn run_cli(cli: Cli) -> aegis_core::Result<()> {
         Command::CheckConfig { path, check_live } => {
             commands::cmd_check_config(&path, check_live).await
         }
-        Command::Run { config, dry_run } => {
+        Command::Run {
+            config,
+            dry_run,
+            web_bind,
+        } => {
             let cfg = aegis_core::AegisConfig::from_file(&config)?;
-            daemon::run_daemon(cfg, dry_run).await
+            daemon::run_daemon(cfg, dry_run, web_bind).await
         }
         Command::Snooze {
             duration,
@@ -144,6 +162,25 @@ async fn run_cli(cli: Cli) -> aegis_core::Result<()> {
         Command::Tui { config } => {
             let cfg = aegis_core::AegisConfig::from_file(&config)?;
             aegis_tui::run_tui(cfg).await
+        }
+        Command::Web {
+            config,
+            bind,
+            auth_token_env,
+        } => {
+            let cfg = aegis_core::AegisConfig::from_file(&config)?;
+            let token = match auth_token_env {
+                Some(env_name) => {
+                    let val = std::env::var(&env_name).map_err(|_| {
+                        aegis_core::AegisError::Config(format!(
+                            "web auth token env var '{env_name}' is not set"
+                        ))
+                    })?;
+                    Some(val)
+                }
+                None => None,
+            };
+            aegis_web::serve_web(cfg, bind, token).await
         }
         Command::McpServe { config } => {
             let cfg = aegis_core::AegisConfig::from_file(&config)?;

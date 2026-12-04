@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,8 +19,12 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 
 /// Runs the complete `aegisd` monitoring, anomaly detection, forensic capture,
-/// guarded self-healing, and notification daemon until SIGINT/SIGTERM.
-pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
+/// guarded self-healing, optional embedded web UI, and notification daemon until SIGINT/SIGTERM.
+pub async fn run_daemon(
+    config: AegisConfig,
+    dry_run_flag: bool,
+    web_bind: Option<SocketAddr>,
+) -> Result<()> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let store = AegisStore::open(&config.general.db_path)?;
     let effective_dry_run = dry_run_flag || config.general.dry_run;
@@ -168,6 +173,15 @@ pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
         let sd = shutdown_rx.clone();
         bg_tasks.push(tokio::spawn(async move {
             bot.run_polling_loop(eng, sd).await;
+        }));
+    }
+
+    if let Some(bind_addr) = web_bind {
+        let web_cfg = config.clone();
+        bg_tasks.push(tokio::spawn(async move {
+            if let Err(err) = aegis_web::serve_web(web_cfg, bind_addr, None).await {
+                warn!(error = %err, "embedded web dashboard exited with error");
+            }
         }));
     }
 

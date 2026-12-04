@@ -4,6 +4,6 @@ pub mod migrations;
 pub mod repo;
 
 pub use repo::{
-    ActiveSnooze, AegisStore, ClaimOutcome, FileOffset, LogTemplateRecord, PruneStats, StoreStats,
-    SuppressedPattern,
+    ActiveSnooze, AegisStore, ClaimOutcome, FileOffset, LogTemplateRecord, PruneStats,
+    RecentHealingAudit, StoreStats, SuppressedPattern,
 };
