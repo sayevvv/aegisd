@@ -6,6 +6,8 @@ members = [
     "crates/aegis-ingest",
     "crates/aegis-drain",
     "crates/aegis-detect",
+    "crates/aegis-heal",
+    "crates/aegis-notify",
     "crates/aegisd",
 ]
 
