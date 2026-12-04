@@ -1,0 +1,97 @@
+[general]
+node_name = "chaos-lab-node"
+dry_run = false
+db_path = "/tmp/aegisd-chaos-lab/aegisd.db"
+warmup_secs = 2
+
+[storage]
+metric_retention_hours = 24
+incident_retention_days = 7
+
+[drain]
+depth = 4
+sim_threshold = 0.4
+max_children = 100
+max_clusters = 2000
+
+[sources.host_metrics]
+enabled = true
+interval_secs = 2
+disk_mounts = ["/"]
+
+[sources.docker]
+enabled = true
+socket = "/var/run/docker.sock"
+include_containers = ["chaos-memleak", "chaos-logflood", "chaos-crashloop", "chaos-deadlock"]
+exclude_containers = ["aegisd"]
+
+[[sources.http_checks]]
+name = "deadlock-health"
+url = "http://127.0.0.1:18080/health"
+target = "chaos-deadlock"
+interval_secs = 2
+timeout_ms = 1200
+expected_status = 200
+
+[detectors]
+burst_zscore_threshold = 4.0
+novelty_min_severity = "fatal"
+oom_eta_warn_hours = 4.0
+disk_eta_warn_hours = 12.0
+correlation_window_secs = 2
+enable_markov_sequence = false
+enable_isolation_forest = false
+
+[healing]
+max_concurrent_actions = 2
+default_cooldown_secs = 4
+default_circuit_max_retries = 2
+default_circuit_window_secs = 900
+approval_ttl_secs = 300
+
+# Scenario 1: Predictive OOM -> Auto-Restart + Post-Heal Verification
+[[playbooks]]
+id = "auto-heal-memleak"
+trigger_detector = "memory_leak_eta"
+target_pattern = "chaos-memleak"
+mode = "auto"
+action = { type = "docker_restart", timeout_secs = 15 }
+verify_delay_secs = 3
+cooldown_secs = 60
+
+# Scenario 2: Log Flood -> Observe FATAL novelty without restarting container
+[[playbooks]]
+id = "observe-logflood"
+trigger_detector = "log_novelty"
+target_pattern = "chaos-logflood"
+mode = "observe"
+action = { type = "docker_restart", timeout_secs = 10 }
+
+# Scenario 3: Crashloop -> Auto-Restart up to 2 retries, then Circuit Breaker -> ESCALATED
+[[playbooks]]
+id = "auto-heal-crashloop"
+trigger_detector = "container_exit"
+target_pattern = "chaos-crashloop"
+mode = "auto"
+action = { type = "docker_restart", timeout_secs = 5 }
+verify_delay_secs = 1
+cooldown_secs = 2
+circuit_max_retries = 2
+circuit_window_secs = 900
+
+# Scenario 4: Deadlock -> HTTP Probe Failure -> Telegram [Approve Fix] -> Restart + Verify HTTP 200
+[[playbooks]]
+id = "approve-heal-deadlock"
+trigger_detector = "http_probe_failed"
+target_pattern = "chaos-deadlock"
+mode = "approve"
+action = { type = "docker_restart", timeout_secs = 10 }
+verify_http_check = "deadlock-health"
+verify_delay_secs = 3
+cooldown_secs = 60
+
+[telegram]
+enabled = true
+bot_token_env = "AEGIS_TELEGRAM_BOT_TOKEN"
+allowed_chat_ids = [123456789]
+api_base_url = "http://127.0.0.1:18099"

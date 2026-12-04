@@ -3,7 +3,7 @@ use std::path::Path;
 use aegis_core::config::parse_duration_secs;
 use aegis_core::{AegisConfig, AegisError, Clock, ForensicBundle, Incident, Result, SystemClock};
 use aegis_ingest::current_process_rss_bytes;
-use aegis_ingest::docker::connect_docker;
+use aegis_ingest::docker::connect_docker_negotiated;
 use aegis_notify::TelegramBot;
 use aegis_store::AegisStore;
 use chrono::{DateTime, Utc};
@@ -28,7 +28,7 @@ pub async fn cmd_check_config(path: &Path, check_connectivity: bool) -> Result<(
             println!("  [file] {} ({}): {status}", f.name, f.path.display());
         }
         if cfg.sources.docker.enabled {
-            match connect_docker(&cfg.sources.docker.socket) {
+            match connect_docker_negotiated(&cfg.sources.docker.socket).await {
                 Ok(docker) => match docker.ping().await {
                     Ok(_) => println!("  [docker] {}: OK", cfg.sources.docker.socket),
                     Err(e) => println!(

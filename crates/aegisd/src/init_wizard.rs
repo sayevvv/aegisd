@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use aegis_core::{AegisConfig, Result};
-use aegis_ingest::docker::connect_docker;
+use aegis_ingest::docker::connect_docker_negotiated;
 use bollard::query_parameters::ListContainersOptionsBuilder;
 
 const COMMON_LOG_PATHS: &[(&str, &str)] = &[
@@ -135,7 +135,7 @@ pub async fn run_init_wizard(output: &Path, non_interactive: bool) -> Result<()>
 }
 
 async fn discover_docker_containers() -> Vec<String> {
-    let Ok(docker) = connect_docker("/var/run/docker.sock") else {
+    let Ok(docker) = connect_docker_negotiated("/var/run/docker.sock").await else {
         return Vec::new();
     };
     let opts = ListContainersOptionsBuilder::new().all(false).build();

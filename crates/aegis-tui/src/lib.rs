@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use aegis_core::{AegisConfig, AegisError, Clock, Result, SystemClock};
 use aegis_heal::{HealEngine, LiveActionExecutor};
-use aegis_ingest::docker::connect_docker;
+use aegis_ingest::docker::connect_docker_negotiated;
 use aegis_store::AegisStore;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -26,7 +26,9 @@ pub async fn run_tui(config: AegisConfig) -> Result<()> {
     let store = AegisStore::open(&config.general.db_path)?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let docker = if config.sources.docker.enabled {
-        connect_docker(&config.sources.docker.socket).ok()
+        connect_docker_negotiated(&config.sources.docker.socket)
+            .await
+            .ok()
     } else {
         None
     };

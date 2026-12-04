@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use aegis_core::config::{DockerSourceConfig, FileFormat, target_matches};
 use aegis_core::{AegisError, Clock, IngestEvent, LogSourceKind, MetricSample, Result};
-use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::query_parameters::{
     EventsOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder, StatsOptionsBuilder,
 };
+use bollard::{ClientVersion, Docker};
 use futures_util::StreamExt;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -29,14 +29,32 @@ pub fn should_monitor_container(raw_name: &str, include: &[String], exclude: &[S
     include.iter().any(|pat| target_matches(pat, name))
 }
 
-/// Connects to the configured Docker socket (falling back to local defaults).
+/// Safe baseline Docker Engine API version supported across Docker 20.10 through 29.x.
+const COMPAT_DOCKER_API_VERSION: ClientVersion = ClientVersion {
+    major_version: 1,
+    minor_version: 41,
+};
+
+/// Connects to the configured Docker socket using a broadly compatible baseline API version.
 pub fn connect_docker(socket: &str) -> Result<Docker> {
-    if socket.is_empty() {
-        Docker::connect_with_local_defaults()
-            .map_err(|e| AegisError::Ingest(format!("docker connect error: {e}")))
+    let target_socket = if socket.is_empty() {
+        "/var/run/docker.sock"
     } else {
-        Docker::connect_with_socket(socket, 120, bollard::API_DEFAULT_VERSION)
-            .map_err(|e| AegisError::Ingest(format!("docker socket '{socket}' connect error: {e}")))
+        socket
+    };
+    Docker::connect_with_socket(target_socket, 120, &COMPAT_DOCKER_API_VERSION).map_err(|e| {
+        AegisError::Ingest(format!(
+            "docker socket '{target_socket}' connect error: {e}"
+        ))
+    })
+}
+
+/// Connects to the configured Docker socket and negotiates the daemon's exact API version.
+pub async fn connect_docker_negotiated(socket: &str) -> Result<Docker> {
+    let client = connect_docker(socket)?;
+    match client.clone().negotiate_version().await {
+        Ok(negotiated) => Ok(negotiated),
+        Err(_) => Ok(client),
     }
 }
 
@@ -51,12 +69,21 @@ pub struct DockerIngestor {
 impl DockerIngestor {
     pub fn new(cfg: DockerSourceConfig, tx: PrioritySender, clock: Arc<dyn Clock>) -> Result<Self> {
         let docker = connect_docker(&cfg.socket)?;
-        Ok(Self {
+        Ok(Self::with_client(docker, cfg, tx, clock))
+    }
+
+    pub fn with_client(
+        docker: Docker,
+        cfg: DockerSourceConfig,
+        tx: PrioritySender,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
             docker,
             cfg,
             tx,
             clock,
-        })
+        }
     }
 
     /// Lists running container names matching the include/exclude configuration.
@@ -180,7 +207,7 @@ fn spawn_log_stream(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let parser = LogParser::default();
-        let since = clock.now_unix_secs() as i32;
+        let since = clock.now_unix_secs().saturating_sub(2) as i32;
         let opts = LogsOptionsBuilder::new()
             .follow(true)
             .stdout(true)

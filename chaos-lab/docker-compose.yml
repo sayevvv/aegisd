@@ -1,0 +1,27 @@
+services:
+  chaos-memleak:
+    build: ./memleak
+    container_name: chaos-memleak
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: unless-stopped
+
+  chaos-logflood:
+    build: ./logflood
+    container_name: chaos-logflood
+    mem_limit: 64m
+    restart: "no"
+
+  chaos-crashloop:
+    build: ./crashloop
+    container_name: chaos-crashloop
+    mem_limit: 64m
+    restart: always
+
+  chaos-deadlock:
+    build: ./deadlock
+    container_name: chaos-deadlock
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:18080:18080"
+    restart: unless-stopped

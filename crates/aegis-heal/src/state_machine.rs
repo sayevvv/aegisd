@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use aegis_core::config::PlaybookConfig;
@@ -84,6 +85,7 @@ pub struct HealEngine {
     docker: Option<Docker>,
     correlator: Mutex<IncidentCorrelator>,
     circuit: Mutex<CircuitBreaker>,
+    self_restarted_until: Mutex<HashMap<String, i64>>,
     blast_radius_sem: Arc<Semaphore>,
     dry_run_override: bool,
 }
@@ -109,6 +111,7 @@ impl HealEngine {
             docker,
             correlator: Mutex::new(correlator),
             circuit: Mutex::new(circuit),
+            self_restarted_until: Mutex::new(HashMap::new()),
             blast_radius_sem: Arc::new(Semaphore::new(max_concurrent)),
             dry_run_override,
         }
@@ -134,6 +137,20 @@ impl HealEngine {
         recent_logs: Vec<String>,
         metric_context: Value,
     ) -> Result<Option<HealEvent>> {
+        // Ignore SIGKILL (137) / SIGTERM (143) container_exit signals caused by aegisd's own DockerRestart.
+        if signal.detector == aegis_core::DetectorKind::ContainerExit
+            && signal
+                .evidence
+                .iter()
+                .any(|e| e == "exit_code=137" || e == "exit_code=143")
+        {
+            let now = self.clock.now_unix_secs();
+            let guard = self.self_restarted_until.lock().await;
+            if guard.get(&signal.target).is_some_and(|&until| now <= until) {
+                return Ok(None);
+            }
+        }
+
         // 1. Correlate / debounce / maintenance & suppression filter.
         let outcome = {
             let mut corr = self.correlator.lock().await;
@@ -144,6 +161,24 @@ impl HealEngine {
             | CorrelatorOutcome::Deduplicated { .. }
             | CorrelatorOutcome::Debouncing => return Ok(None),
             CorrelatorOutcome::Confirmed => {}
+        }
+
+        // Prevent duplicate approval prompts or overlapping heals while an identical
+        // incident on this target is already awaiting human approval or actively healing.
+        let in_flight = self
+            .store
+            .list_incidents(None, Some(&signal.target), 20)?
+            .into_iter()
+            .any(|inc| {
+                inc.detector == signal.detector
+                    && inc.pattern_hash == signal.pattern_hash
+                    && matches!(
+                        inc.state,
+                        IncidentState::AwaitingApproval | IncidentState::Healing
+                    )
+            });
+        if in_flight {
+            return Ok(None);
         }
 
         let now = self.clock.now_unix_secs();
@@ -570,10 +605,36 @@ impl HealEngine {
         )?;
 
         let dry_run = self.is_dry_run();
+        if !dry_run
+            && let aegis_core::PlaybookAction::DockerRestart { timeout_secs } = playbook.action
+        {
+            let suppress_until = self
+                .clock
+                .now_unix_secs()
+                .saturating_add(timeout_secs as i64)
+                .saturating_add(5);
+            self.self_restarted_until
+                .lock()
+                .await
+                .insert(incident.target.clone(), suppress_until);
+        }
+
         let exec_res = self
             .executor
             .execute_guarded(receipt, &incident.target, &playbook.action, dry_run)
             .await;
+
+        if !dry_run
+            && matches!(
+                playbook.action,
+                aegis_core::PlaybookAction::DockerRestart { .. }
+            )
+        {
+            self.self_restarted_until.lock().await.insert(
+                incident.target.clone(),
+                self.clock.now_unix_secs().saturating_add(2),
+            );
+        }
 
         match exec_res {
             Ok(res) if res.success => {

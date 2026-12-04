@@ -63,7 +63,7 @@ enum Command {
     Incidents {
         #[command(subcommand)]
         action: IncidentsCommand,
-        #[arg(long, short, default_value = "/etc/aegisd/config.toml")]
+        #[arg(long, short, global = true, default_value = "/etc/aegisd/config.toml")]
         config: PathBuf,
     },
     /// Launch live terminal dashboard reading SQLite WAL

@@ -5,7 +5,7 @@ use std::time::Duration;
 use aegis_core::{AegisConfig, Clock, IngestEvent, MetricSample, Result, SystemClock};
 use aegis_detect::{LogAnomalyDetector, MetricAnomalyDetector};
 use aegis_heal::{HealEngine, HealEvent, LiveActionExecutor, LogRingBuffer};
-use aegis_ingest::docker::connect_docker;
+use aegis_ingest::docker::connect_docker_negotiated;
 use aegis_ingest::{
     DEFAULT_CHANNEL_CAPACITY, DockerIngestor, FileTailer, HeartbeatRunner, HostMetricsCollector,
     HttpHealthProber, priority_channel,
@@ -33,7 +33,7 @@ pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
     );
 
     let docker_client = if config.sources.docker.enabled {
-        match connect_docker(&config.sources.docker.socket) {
+        match connect_docker_negotiated(&config.sources.docker.socket).await {
             Ok(client) => match client.ping().await {
                 Ok(_) => {
                     info!(socket = %config.sources.docker.socket, "connected to Docker daemon");
@@ -105,20 +105,19 @@ pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
     }
 
     // 4. Spawn Docker ingestor.
-    if config.sources.docker.enabled && docker_client.is_some() {
-        match DockerIngestor::new(
+    if config.sources.docker.enabled
+        && let Some(ref client) = docker_client
+    {
+        let ingestor = DockerIngestor::with_client(
+            client.clone(),
             config.sources.docker.clone(),
             tx.clone(),
             Arc::clone(&clock),
-        ) {
-            Ok(ingestor) => {
-                let sd = shutdown_rx.clone();
-                bg_tasks.push(tokio::spawn(async move {
-                    ingestor.run_loop(sd).await;
-                }));
-            }
-            Err(err) => warn!(error = %err, "failed to start Docker ingestor"),
-        }
+        );
+        let sd = shutdown_rx.clone();
+        bg_tasks.push(tokio::spawn(async move {
+            ingestor.run_loop(sd).await;
+        }));
     }
 
     // 5. Spawn outbound dead-man heartbeat.

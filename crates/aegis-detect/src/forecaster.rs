@@ -7,6 +7,8 @@ use aegis_core::{
 use aegis_drain::template_hash_hex;
 use aegis_store::AegisStore;
 
+use crate::isolation::OnlineIsolationDetector;
+
 const MAX_WINDOW_SAMPLES: usize = 60;
 const MIN_FORECAST_SAMPLES: usize = 6;
 const MIN_FORECAST_SPAN_SECS: i64 = 15;
@@ -156,13 +158,16 @@ fn compute_ols_r_squared(points: &[(i64, f64)]) -> f64 {
 }
 
 /// Evaluates incoming `MetricSample` telemetry for predictive OOM/Disk exhaustion,
-/// consecutive HTTP health probe failures, and non-zero container exits.
+/// consecutive HTTP health probe failures, non-zero container exits, and optional
+/// multivariate Isolation Forest anomalies.
 pub struct MetricAnomalyDetector {
     config: AegisConfig,
     store: AegisStore,
     clock: Arc<dyn Clock>,
     forecaster: ResourceForecaster,
     http_fail_streaks: HashMap<String, u32>,
+    isolation_detectors: HashMap<String, OnlineIsolationDetector>,
+    latest_feature_snapshot: HashMap<String, [f64; 3]>,
 }
 
 impl MetricAnomalyDetector {
@@ -173,6 +178,8 @@ impl MetricAnomalyDetector {
             clock,
             forecaster: ResourceForecaster::new(),
             http_fail_streaks: HashMap::new(),
+            isolation_detectors: HashMap::new(),
+            latest_feature_snapshot: HashMap::new(),
         }
     }
 
@@ -384,6 +391,65 @@ impl MetricAnomalyDetector {
                     format!("r_squared={:.3}", forecast.r_squared),
                 ],
             }));
+        }
+
+        // 5. Optional Multivariate Isolation Forest over [cpu%, mem%, load/latency].
+        if self.config.detectors.enable_isolation_forest {
+            let feat = self
+                .latest_feature_snapshot
+                .entry(sample.target.clone())
+                .or_insert([0.0, 0.0, 0.0]);
+            let mut updated_vec = false;
+            match sample.metric_name.as_str() {
+                "host_cpu_percent" | "container_cpu_percent" => {
+                    feat[0] = sample.value;
+                    updated_vec = true;
+                }
+                "host_memory_percent" | "container_memory_percent" => {
+                    feat[1] = sample.value;
+                    updated_vec = true;
+                }
+                "host_load_1m" => {
+                    feat[2] = sample.value;
+                    updated_vec = true;
+                }
+                name if name.starts_with("http_probe_latency_ms:") => {
+                    feat[2] = sample.value;
+                    updated_vec = true;
+                }
+                _ => {}
+            }
+            if updated_vec {
+                let point = feat.to_vec();
+                let iso = self
+                    .isolation_detectors
+                    .entry(sample.target.clone())
+                    .or_default();
+                let (anomalous, score) = iso.observe(point);
+                if anomalous {
+                    let pattern_hash = template_hash_hex(&format!("iforest:{}", sample.target));
+                    if !self.store.is_pattern_suppressed(
+                        &sample.target,
+                        DetectorKind::IsolationForest.as_str(),
+                        &pattern_hash,
+                        now_secs,
+                    )? {
+                        return Ok(Some(AnomalySignal {
+                            timestamp_secs: now_secs,
+                            target: sample.target.clone(),
+                            detector: DetectorKind::IsolationForest,
+                            severity: IncidentSeverity::Medium,
+                            score: score * 10.0,
+                            pattern_hash,
+                            summary: format!(
+                                "Multivariate metric anomaly on {} (IsolationForest score={score:.3})",
+                                sample.target
+                            ),
+                            evidence: vec![format!("iforest_score={score:.4}")],
+                        }));
+                    }
+                }
+            }
         }
 
         Ok(None)

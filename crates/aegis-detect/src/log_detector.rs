@@ -8,9 +8,11 @@ use aegis_drain::{DrainMatch, DrainMiner, load_from_store};
 use aegis_store::{AegisStore, LogTemplateRecord};
 
 use crate::ewma::EwmaBurstDetector;
+use crate::markov::MarkovSequenceDetector;
 
 /// Online log anomaly detector combining Drain template mining, warm-up guard,
-/// suppression/snooze/maintenance filtering, novelty detection, and EWMA bursts.
+/// suppression/snooze/maintenance filtering, novelty detection, EWMA bursts, and
+/// optional Markov sequence transition anomalies.
 pub struct LogAnomalyDetector {
     config: AegisConfig,
     store: AegisStore,
@@ -18,6 +20,7 @@ pub struct LogAnomalyDetector {
     started_at_secs: i64,
     miners: HashMap<String, DrainMiner>,
     ewma: EwmaBurstDetector,
+    markov: MarkovSequenceDetector,
 }
 
 impl LogAnomalyDetector {
@@ -31,6 +34,7 @@ impl LogAnomalyDetector {
             started_at_secs,
             miners: HashMap::new(),
             ewma,
+            markov: MarkovSequenceDetector::default(),
         }
     }
 
@@ -79,6 +83,11 @@ impl LogAnomalyDetector {
 
         // Silent learning during warm-up period.
         if self.is_in_warmup() {
+            if self.config.detectors.enable_markov_sequence {
+                let _ = self
+                    .markov
+                    .observe(&event.target, &matched.template_hash, true);
+            }
             return Ok((matched, Vec::new()));
         }
 
@@ -173,6 +182,48 @@ impl LogAnomalyDetector {
                         format!("template={}", matched.template),
                     ],
                 });
+            }
+        }
+
+        // 3. Optional Markov sequence transition anomaly detection (v0.2 flag).
+        if self.config.detectors.enable_markov_sequence {
+            let prev = self
+                .markov
+                .last_template(&event.target)
+                .unwrap_or("start")
+                .to_string();
+            let obs = self
+                .markov
+                .observe(&event.target, &matched.template_hash, false);
+            if obs.is_anomalous && event.severity >= self.config.detectors.novelty_min_severity {
+                let transition_hash = format!("{prev}->{}", matched.template_hash);
+                let suppressed = self.store.is_pattern_suppressed(
+                    &event.target,
+                    DetectorKind::MarkovSequence.as_str(),
+                    &transition_hash,
+                    now_secs,
+                )?;
+                if !suppressed {
+                    signals.push(AnomalySignal {
+                        timestamp_secs: now_secs,
+                        target: event.target.clone(),
+                        detector: DetectorKind::MarkovSequence,
+                        severity: IncidentSeverity::Medium,
+                        score: (1.0 - obs.transition_prob) * 10.0,
+                        pattern_hash: transition_hash,
+                        summary: format!(
+                            "Anomalous log sequence transition on {} (p={:.4}): {}",
+                            event.target,
+                            obs.transition_prob,
+                            truncate(&matched.template, 110)
+                        ),
+                        evidence: vec![
+                            format!("prev_template_hash={prev}"),
+                            format!("curr_template_hash={}", matched.template_hash),
+                            format!("transition_prob={:.4}", obs.transition_prob),
+                        ],
+                    });
+                }
             }
         }
 
