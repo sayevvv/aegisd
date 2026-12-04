@@ -1,0 +1,22 @@
+[Unit]
+Description=aegisd - Self-Healing Server & Log Anomaly Monitor
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/aegisd/aegisd.env
+ExecStart=/usr/local/bin/aegisd run --config /etc/aegisd/config.toml
+Restart=on-failure
+RestartSec=5s
+
+# Hardening & Resource Guardrails (monitor must not starve the host)
+MemoryMax=64M
+CPUQuota=15%
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aegisd
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

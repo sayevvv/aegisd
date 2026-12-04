@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod commands;
+mod daemon;
+mod init_wizard;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aegis_core::AegisConfig;
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser)]
@@ -26,10 +29,12 @@ enum Command {
         #[arg(long)]
         non_interactive: bool,
     },
-    /// Validate configuration file syntax and constraints
+    /// Validate configuration file syntax, constraints, and optional connectivity
     CheckConfig {
         #[arg(default_value = "config.toml")]
         path: PathBuf,
+        #[arg(long)]
+        check_live: bool,
     },
     /// Run the monitoring and self-healing daemon
     Run {
@@ -74,7 +79,7 @@ enum Command {
 }
 
 #[derive(Debug, Subcommand)]
-enum IncidentsCommand {
+pub enum IncidentsCommand {
     List {
         #[arg(long, default_value_t = 20)]
         limit: usize,
@@ -90,7 +95,7 @@ enum IncidentsCommand {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum ExportFormat {
+pub enum ExportFormat {
     Md,
     Json,
 }
@@ -117,29 +122,28 @@ async fn main() -> ExitCode {
 
 async fn run_cli(cli: Cli) -> aegis_core::Result<()> {
     match cli.command {
-        Command::CheckConfig { path } => {
-            let cfg = AegisConfig::from_file(&path)?;
-            println!(
-                "Configuration OK: node='{}', files={}, http_checks={}, playbooks={}, dry_run={}",
-                cfg.general.node_name,
-                cfg.sources.files.len(),
-                cfg.sources.http_checks.len(),
-                cfg.playbooks.len(),
-                cfg.general.dry_run,
-            );
-            Ok(())
+        Command::Init {
+            output,
+            non_interactive,
+        } => init_wizard::run_init_wizard(&output, non_interactive).await,
+        Command::CheckConfig { path, check_live } => {
+            commands::cmd_check_config(&path, check_live).await
         }
-        // UNIMPLEMENTED (Fase 3): daemon runtime, init wizard, snooze, status, incidents
-        Command::Init { .. }
-        | Command::Run { .. }
-        | Command::Snooze { .. }
-        | Command::Status { .. }
-        | Command::Incidents { .. } => Err(aegis_core::AegisError::Config(
-            "command not yet implemented in Phase 0".into(),
-        )),
-        // UNIMPLEMENTED (Fase 4): live TUI and MCP server
+        Command::Run { config, dry_run } => {
+            let cfg = aegis_core::AegisConfig::from_file(&config)?;
+            daemon::run_daemon(cfg, dry_run).await
+        }
+        Command::Snooze {
+            duration,
+            target,
+            reason,
+            config,
+        } => commands::cmd_snooze(&config, &duration, &target, reason.as_deref()),
+        Command::Status { config } => commands::cmd_status(&config),
+        Command::Incidents { action, config } => commands::cmd_incidents(&config, action),
+        // UNIMPLEMENTED (Fase 4): live TUI and read-only MCP server
         Command::Tui { .. } | Command::McpServe { .. } => Err(aegis_core::AegisError::Config(
-            "command not yet implemented in Phase 0".into(),
+            "command not yet implemented (scheduled for Phase 4)".into(),
         )),
     }
 }
