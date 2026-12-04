@@ -1,0 +1,21 @@
+[package]
+name = "aegis-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aegis-core.workspace = true
+aegis-heal.workspace = true
+aegis-ingest.workspace = true
+aegis-store.workspace = true
+chrono.workspace = true
+crossterm.workspace = true
+ratatui.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true

@@ -141,9 +141,25 @@ async fn run_cli(cli: Cli) -> aegis_core::Result<()> {
         } => commands::cmd_snooze(&config, &duration, &target, reason.as_deref()),
         Command::Status { config } => commands::cmd_status(&config),
         Command::Incidents { action, config } => commands::cmd_incidents(&config, action),
-        // UNIMPLEMENTED (Fase 4): live TUI and read-only MCP server
-        Command::Tui { .. } | Command::McpServe { .. } => Err(aegis_core::AegisError::Config(
-            "command not yet implemented (scheduled for Phase 4)".into(),
-        )),
+        Command::Tui { config } => {
+            let cfg = aegis_core::AegisConfig::from_file(&config)?;
+            aegis_tui::run_tui(cfg).await
+        }
+        Command::McpServe { config } => {
+            let cfg = aegis_core::AegisConfig::from_file(&config)?;
+            serve_mcp(cfg).await
+        }
     }
+}
+
+#[cfg(feature = "mcp")]
+async fn serve_mcp(cfg: aegis_core::AegisConfig) -> aegis_core::Result<()> {
+    aegis_mcp::serve_stdio(cfg.general.node_name, &cfg.general.db_path).await
+}
+
+#[cfg(not(feature = "mcp"))]
+async fn serve_mcp(_cfg: aegis_core::AegisConfig) -> aegis_core::Result<()> {
+    Err(aegis_core::AegisError::Config(
+        "aegisd was compiled without the `mcp` feature enabled".into(),
+    ))
 }

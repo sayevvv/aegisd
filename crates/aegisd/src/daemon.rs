@@ -10,7 +10,7 @@ use aegis_ingest::{
     DEFAULT_CHANNEL_CAPACITY, DockerIngestor, FileTailer, HeartbeatRunner, HostMetricsCollector,
     HttpHealthProber, priority_channel,
 };
-use aegis_notify::{TelegramBot, WebhookDispatcher};
+use aegis_notify::{AiExplainer, TelegramBot, WebhookDispatcher};
 use aegis_store::AegisStore;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
@@ -173,6 +173,13 @@ pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
     }
 
     let webhooks = WebhookDispatcher::from_config(&config.general.node_name, &config.webhooks)?;
+    let explainer = match AiExplainer::from_config(&config.ai_explainer) {
+        Ok(exp) => exp,
+        Err(err) => {
+            warn!(error = %err, "Layer 2 AI explainer disabled");
+            None
+        }
+    };
 
     let mut maintenance_tick = tokio::time::interval(Duration::from_secs(5));
     let mut retention_tick = tokio::time::interval(Duration::from_secs(900));
@@ -218,7 +225,8 @@ pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
                                     let logs = log_ring.recent(&sig.target, 40);
                                     let ctx = build_metric_context(&latest_metrics, &sig.target, &sig.evidence);
                                     match heal_engine.handle_signal(sig, logs, ctx).await {
-                                        Ok(Some(heal_ev)) => {
+                                        Ok(Some(mut heal_ev)) => {
+                                            enrich_with_ai(&explainer, &store, &mut heal_ev).await;
                                             dispatch_notifications(&telegram_bot, &webhooks, &heal_ev).await;
                                         }
                                         Ok(None) => {}
@@ -247,7 +255,8 @@ pub async fn run_daemon(config: AegisConfig, dry_run_flag: bool) -> Result<()> {
                                 let logs = log_ring.recent(&sig.target, 40);
                                 let ctx = build_metric_context(&latest_metrics, &sig.target, &sig.evidence);
                                 match heal_engine.handle_signal(sig, logs, ctx).await {
-                                    Ok(Some(heal_ev)) => {
+                                    Ok(Some(mut heal_ev)) => {
+                                        enrich_with_ai(&explainer, &store, &mut heal_ev).await;
                                         dispatch_notifications(&telegram_bot, &webhooks, &heal_ev).await;
                                     }
                                     Ok(None) => {}
@@ -321,6 +330,34 @@ fn build_metric_context(
         "latest_metrics": metrics_obj,
         "detector_evidence": evidence,
     })
+}
+
+async fn enrich_with_ai(
+    explainer: &Option<AiExplainer>,
+    store: &AegisStore,
+    event: &mut HealEvent,
+) {
+    let Some(exp) = explainer else {
+        return;
+    };
+    let (incident, bundle_slot) = match event {
+        HealEvent::AwaitingApproval {
+            incident, bundle, ..
+        }
+        | HealEvent::Healed {
+            incident, bundle, ..
+        } => (incident, Some(bundle)),
+        HealEvent::Escalated {
+            incident, bundle, ..
+        } => (incident, bundle.as_mut()),
+    };
+
+    if let Some(bundle) = bundle_slot
+        && let Some(explanation) = exp.explain_best_effort(incident, bundle).await
+    {
+        bundle.ai_explanation = Some(explanation.clone());
+        let _ = store.update_forensic_ai_explanation(&incident.id, &explanation);
+    }
 }
 
 async fn dispatch_notifications(

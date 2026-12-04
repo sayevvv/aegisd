@@ -8,6 +8,8 @@ members = [
     "crates/aegis-detect",
     "crates/aegis-heal",
     "crates/aegis-notify",
+    "crates/aegis-tui",
+    "crates/aegis-mcp",
     "crates/aegisd",
 ]
 
