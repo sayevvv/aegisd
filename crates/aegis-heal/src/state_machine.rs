@@ -187,6 +187,54 @@ impl HealEngine {
             .match_playbook(signal.detector, &signal.target)
             .cloned();
 
+        // Pre-check cooldown / already-escalated circuit breaker before opening a duplicate
+        // incident so post-heal cooldowns and tripped circuits never flood SQLite or Telegram.
+        if let Some(playbook) = matched_playbook
+            .as_ref()
+            .filter(|p| p.mode != ActionMode::Observe)
+        {
+            let max_retries = playbook
+                .circuit_max_retries
+                .unwrap_or(self.config.healing.default_circuit_max_retries);
+            let window_secs = playbook
+                .circuit_window_secs
+                .unwrap_or(self.config.healing.default_circuit_window_secs);
+            let decision = {
+                let mut cb = self.circuit.lock().await;
+                cb.check_allowed(&signal.target, max_retries, window_secs)
+            };
+            match decision {
+                CircuitDecision::InCooldown { remaining_secs } => {
+                    tracing::debug!(
+                        target = %signal.target,
+                        detector = %signal.detector,
+                        remaining_secs,
+                        "suppressing duplicate signal while target is in post-heal cooldown"
+                    );
+                    return Ok(None);
+                }
+                CircuitDecision::CircuitOpen { .. } => {
+                    let already_escalated = self
+                        .store
+                        .list_incidents(Some(IncidentState::Escalated), Some(&signal.target), 10)?
+                        .into_iter()
+                        .any(|inc| {
+                            inc.detector == signal.detector
+                                && inc.pattern_hash == signal.pattern_hash
+                        });
+                    if already_escalated {
+                        tracing::debug!(
+                            target = %signal.target,
+                            detector = %signal.detector,
+                            "circuit breaker already escalated; suppressing duplicate incident"
+                        );
+                        return Ok(None);
+                    }
+                }
+                CircuitDecision::Allowed => {}
+            }
+        }
+
         // 2. Open Incident in SQLite.
         let mut incident = Incident {
             id: Incident::new_id(),
@@ -951,6 +999,21 @@ verify_delay_secs = 0
         }
         // Executor must NOT have been called a 3rd time.
         assert_eq!(exec.recorded_calls().len(), 2);
+
+        // Subsequent signals while already escalated must NOT spam duplicate Escalated incidents.
+        clock.advance_secs(15);
+        let ev4 = engine
+            .handle_signal(
+                signal("my-worker", DetectorKind::MemoryLeakEta, "leak1"),
+                vec!["WARN rss still rising".into()],
+                json!({"rss_mb": 225}),
+            )
+            .await
+            .unwrap();
+        assert!(
+            ev4.is_none(),
+            "already-escalated circuit breaker must deduplicate follow-up signals"
+        );
     }
 
     #[tokio::test]

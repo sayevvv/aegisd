@@ -93,11 +93,21 @@ pub struct PlaybookSummary {
 }
 
 #[derive(Debug, Serialize)]
+pub struct DetectorBucket {
+    pub key: String,
+    pub label: String,
+    pub total: usize,
+    pub active: usize,
+}
+
+#[derive(Debug, Serialize)]
 pub struct OverviewPayload {
     pub node_name: String,
     pub dry_run: bool,
     pub db_path: String,
     pub now_unix_secs: i64,
+    pub window_secs: u64,
+    pub drain_max_clusters: usize,
     pub process_rss_mb: Option<f64>,
     pub stats: StoreStats,
     pub host: HostTelemetrySummary,
@@ -105,8 +115,14 @@ pub struct OverviewPayload {
     pub http_probes: Vec<HttpProbeCard>,
     pub recent_incidents: Vec<Incident>,
     pub healing_timeline: Vec<RecentHealingAudit>,
+    pub detector_counts: Vec<DetectorBucket>,
     pub active_snoozes: Vec<ActiveSnooze>,
     pub playbooks: Vec<PlaybookSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OverviewQuery {
+    window_secs: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,16 +302,17 @@ fn api_error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
-fn build_overview(state: &WebAppState) -> AegisResult<OverviewPayload> {
+fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<OverviewPayload> {
+    let clamped_window = window_secs.clamp(60, 86_400);
     let now = state.clock.now_unix_secs();
-    let since_1h = now.saturating_sub(3_600);
-    let since_recent = now.saturating_sub(600);
+    let since_window = now.saturating_sub(clamped_window as i64);
+    let since_recent = now.saturating_sub(clamped_window.min(900) as i64);
 
     let stats = state.store.summary_stats(now)?;
-    let recent_incidents = state.store.list_incidents(None, None, 50)?;
+    let recent_incidents = state.store.list_incidents(None, None, 60)?;
     let healing_timeline = state.store.list_recent_healing_audits(30)?;
     let active_snoozes = state.store.list_active_snoozes(now)?;
-    let latest_samples = state.store.latest_metrics_snapshot(since_1h)?;
+    let latest_samples = state.store.latest_metrics_snapshot(since_window)?;
 
     let mut latest_map: BTreeMap<(String, String), f64> = BTreeMap::new();
     for s in &latest_samples {
@@ -303,8 +320,8 @@ fn build_overview(state: &WebAppState) -> AegisResult<OverviewPayload> {
     }
 
     let node = &state.config.general.node_name;
-    let cpu_series = series_pairs(&state.store, node, "host_cpu_percent", since_1h, 60)?;
-    let memory_series = series_pairs(&state.store, node, "host_memory_percent", since_1h, 60)?;
+    let cpu_series = series_pairs(&state.store, node, "host_cpu_percent", since_window, 60)?;
+    let memory_series = series_pairs(&state.store, node, "host_memory_percent", since_window, 60)?;
     let disk_mount = state
         .config
         .sources
@@ -313,7 +330,13 @@ fn build_overview(state: &WebAppState) -> AegisResult<OverviewPayload> {
         .first()
         .map(String::as_str)
         .unwrap_or("/");
-    let disk_series = series_pairs(&state.store, disk_mount, "disk_used_percent", since_1h, 60)?;
+    let disk_series = series_pairs(
+        &state.store,
+        disk_mount,
+        "disk_used_percent",
+        since_window,
+        60,
+    )?;
 
     let host = HostTelemetrySummary {
         cpu_percent: latest_map
@@ -450,7 +473,7 @@ fn build_overview(state: &WebAppState) -> AegisResult<OverviewPayload> {
         let lat_key = format!("http_probe_latency_ms:{}", check.name);
         let ok = latest_map.get(&(target.clone(), ok_key)).map(|&v| v >= 0.5);
         let latency_ms = latest_map.get(&(target.clone(), lat_key.clone())).copied();
-        let latency_series = series_pairs(&state.store, &target, &lat_key, since_1h, 40)?;
+        let latency_series = series_pairs(&state.store, &target, &lat_key, since_window, 40)?;
         http_probes.push(HttpProbeCard {
             check_name: check.name.clone(),
             target,
@@ -474,11 +497,37 @@ fn build_overview(state: &WebAppState) -> AegisResult<OverviewPayload> {
         })
         .collect();
 
+    let detector_specs: &[(&str, &str)] = &[
+        ("memory_leak_eta", "OOM"),
+        ("http_probe_failed", "HTTP"),
+        ("container_exit", "EXIT"),
+        ("log_novelty", "NOV"),
+        ("log_burst", "BRST"),
+    ];
+    let detector_counts = detector_specs
+        .iter()
+        .map(|(det_key, short)| {
+            let matching: Vec<&Incident> = recent_incidents
+                .iter()
+                .filter(|inc| inc.detector.as_str() == *det_key)
+                .collect();
+            let active = matching.iter().filter(|inc| inc.state.is_active()).count();
+            DetectorBucket {
+                key: (*det_key).to_string(),
+                label: (*short).to_string(),
+                total: matching.len(),
+                active,
+            }
+        })
+        .collect();
+
     Ok(OverviewPayload {
         node_name: state.config.general.node_name.clone(),
         dry_run: state.heal_engine.is_dry_run(),
         db_path: state.config.general.db_path.display().to_string(),
         now_unix_secs: now,
+        window_secs: clamped_window,
+        drain_max_clusters: state.config.drain.max_clusters,
         process_rss_mb: current_process_rss_bytes().map(|b| b as f64 / (1024.0 * 1024.0)),
         stats,
         host,
@@ -486,6 +535,7 @@ fn build_overview(state: &WebAppState) -> AegisResult<OverviewPayload> {
         http_probes,
         recent_incidents,
         healing_timeline,
+        detector_counts,
         active_snoozes,
         playbooks,
     })
@@ -505,8 +555,12 @@ fn series_pairs(
         .collect())
 }
 
-async fn api_overview(State(state): State<Arc<WebAppState>>) -> Response {
-    match build_overview(&state) {
+async fn api_overview(
+    State(state): State<Arc<WebAppState>>,
+    Query(q): Query<OverviewQuery>,
+) -> Response {
+    let win = q.window_secs.unwrap_or(900);
+    match build_overview(&state, win) {
         Ok(payload) => Json(payload).into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
@@ -514,10 +568,12 @@ async fn api_overview(State(state): State<Arc<WebAppState>>) -> Response {
 
 async fn api_stream(
     State(state): State<Arc<WebAppState>>,
+    Query(q): Query<OverviewQuery>,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+    let win = q.window_secs.unwrap_or(900);
     let interval = tokio::time::interval(Duration::from_secs(2));
     let stream = IntervalStream::new(interval).map(move |_| {
-        let data = match build_overview(&state) {
+        let data = match build_overview(&state, win) {
             Ok(payload) => serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into()),
             Err(err) => json!({ "error": err.to_string() }).to_string(),
         };
