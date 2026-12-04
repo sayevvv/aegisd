@@ -17,6 +17,7 @@ pub use file_tailer::FileTailer;
 pub use heartbeat::{HeartbeatRunner, send_heartbeat_once};
 pub use host_metrics::{
     HostMetricsCollector, HttpHealthProber, HttpProbeResult, current_process_rss_bytes,
+    host_uptime_secs,
 };
 pub use parser::LogParser;
 pub use redactor::SecretRedactor;

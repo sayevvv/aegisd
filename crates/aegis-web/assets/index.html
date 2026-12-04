@@ -298,6 +298,120 @@
   }
   .solid .cap { color: rgba(11, 11, 12, 0.62); }
   .solid .muted { color: rgba(11, 11, 12, 0.66); }
+  .solid-warn {
+    background: linear-gradient(135deg, #FFD166 0%, #FF8A5B 100%);
+    color: #0b0b0c;
+    cursor: pointer;
+  }
+  .solid-warn .rim {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+  .solid-warn .cap { color: rgba(11, 11, 12, 0.68); }
+  .solid-warn .muted { color: rgba(11, 11, 12, 0.72); }
+
+  /* Host Vitals & Alerting Channels Ribbon */
+  .vitals-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 9px 16px;
+    margin-bottom: 14px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .vitals-group {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font: 500 12px var(--mono);
+    color: var(--t2);
+  }
+  .v-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .v-item b { color: #fff; font-weight: 600; }
+  .v-item.warn b { color: #FFB37A; }
+  .v-item.crit b { color: #FF7A96; }
+  .ch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    font: 600 11px var(--mono);
+    color: var(--t2);
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s;
+  }
+  .ch-pill:hover { border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+  .v-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .v-dot.ok { background: #4ADE80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.6); }
+  .v-dot.warn { background: #FFB37A; box-shadow: 0 0 6px rgba(255, 179, 122, 0.6); }
+  .v-dot.crit { background: #FF6B8B; box-shadow: 0 0 6px rgba(255, 107, 139, 0.6); }
+  .v-dot.off { background: rgba(255, 255, 255, 0.25); }
+
+  /* Conditional Operational Triage Banners */
+  .triage-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+  .triage-stack:empty { display: none; margin-bottom: 0; }
+  .triage-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 18px;
+    border-radius: 20px;
+    backdrop-filter: blur(16px);
+  }
+  .triage-banner.approval {
+    background: linear-gradient(90deg, rgba(255, 179, 122, 0.18), rgba(255, 107, 139, 0.12));
+    border: 1px solid rgba(255, 179, 122, 0.45);
+  }
+  .triage-banner.snooze {
+    background: rgba(232, 255, 31, 0.09);
+    border: 1px solid rgba(232, 255, 31, 0.34);
+  }
+  .nw-select {
+    appearance: none;
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #fff;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font: 600 11.5px var(--mono);
+    cursor: pointer;
+    outline: none;
+  }
+  .nw-select:focus { border-color: var(--acc); }
+  .nw-select option { background: #111114; color: #fff; }
+  .probe-strip {
+    display: flex;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-top: 8px;
+  }
+  .probe-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    font: 500 10.5px var(--mono);
+    color: rgba(255, 255, 255, 0.85);
+    white-space: nowrap;
+  }
   .in-c {
     position: absolute;
     inset: 0;
@@ -659,6 +773,11 @@
 
     <!-- VIEW 1: ICONIC BENTO OVERVIEW -->
     <section class="view active" id="view-overview">
+      <!-- Host Vitals & Alerting Channels Ribbon -->
+      <div class="vitals-bar" id="vitalsBar"></div>
+      <!-- Conditional On-Call Action Banners (Pending Approvals / Active Deploy Snooze) -->
+      <div class="triage-stack" id="triageBanners"></div>
+
       <div class="grid" id="bentoGrid">
         <!-- Row 1: Telemetry Stream (8) + Fleet Health Gauge (4) -->
         <section class="card h1" id="nw" aria-label="Telemetry stream"></section>
@@ -701,7 +820,10 @@
               <button type="button" data-state="cooldown" aria-pressed="false">Healed</button>
               <button type="button" data-state="resolved" aria-pressed="false">Resolved</button>
             </div>
-            <input type="search" id="incSearchInput" class="bento-input" placeholder="Filter target, detector, summary…" style="width:280px;" />
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <input type="search" id="incSearchInput" class="bento-input" placeholder="Filter target, detector, summary…" style="width:260px;" />
+              <button type="button" class="pill-action" id="resolveAllBtn" style="height:36px;" title="Resolve all escalated incidents and reset their circuit breakers">Resolve All Escalated</button>
+            </div>
           </div>
         </div>
       </div>
@@ -787,6 +909,38 @@
         </div>
       </div>
 
+      <div class="grid in" style="margin-bottom:14px;">
+        <div class="card glass static-in span-6">
+          <div class="in-flow">
+            <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+              <div class="ttl">HTTP Health Probes</div>
+              <span class="muted">Live endpoint checks</span>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="bento-table">
+                <thead><tr><th>Check</th><th>Target</th><th>Status</th><th>Latency</th></tr></thead>
+                <tbody id="probesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card glass static-in span-6">
+          <div class="in-flow">
+            <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+              <div class="ttl">Alerting &amp; Runtime Channels</div>
+              <span class="muted">Live integration health</span>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="bento-table">
+                <thead><tr><th>Channel</th><th>Status</th><th>Details</th></tr></thead>
+                <tbody id="channelsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="grid in">
         <div class="card glass static-in span-12">
           <div class="in-flow">
@@ -865,6 +1019,20 @@
   const fmtHM = ts => ts ? new Date(ts * 1000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit' }) : '--';
   const fmtAxisTs = (ts, spanSecs) => (spanSecs < 600 ? fmtTime(ts) : fmtHM(ts));
   const fmtDateTime = ts => ts ? new Date(ts * 1000).toLocaleString([], { hour12: false }) : '--';
+  const fmtUptime = secs => {
+    if (!secs || secs <= 0) return '--';
+    const d = Math.floor(secs / 86400), h = Math.floor((secs % 86400) / 3600), m = Math.floor((secs % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  };
+  const fmtCountdown = secs => {
+    const s = Math.max(0, Math.round(secs || 0));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${String(r).padStart(2, '0')}s`;
+    return `${r}s`;
+  };
 
   const GR = {
     blue:   { top: '#b9a6ff', base: '#2e43ff', bottom: '#6d7dff', core: '#05082a' },
@@ -1024,6 +1192,7 @@
     selectedIncId: null,
     tmplSearch: '',
     tmplMaxCount: 1,
+    focusTarget: 'auto',
     authToken: new URLSearchParams(window.location.search).get('token') || '',
     hasAnimatedOnce: false,
     es: null,
@@ -1042,6 +1211,114 @@
   }
 
   // =========================================================================
+  // Host Vitals Ribbon & On-Call Triage Banners
+  // =========================================================================
+  function updateVitalsAndBanners(ov) {
+    const h = ov.host || {};
+    const integ = ov.integrations || {};
+    const diskCls = (h.disk_percent >= 90 || (h.disk_eta_hours != null && h.disk_eta_hours <= 6)) ? 'crit'
+      : (h.disk_percent >= 80 || (h.disk_eta_hours != null && h.disk_eta_hours <= 24)) ? 'warn' : '';
+    const diskEtaStr = (h.disk_eta_hours != null && isFinite(h.disk_eta_hours) && h.disk_eta_hours <= 72)
+      ? ` · ETA ${h.disk_eta_hours.toFixed(1)}h` : '';
+    const ramGB = h.memory_total_mb > 0
+      ? ` (${(h.memory_used_mb / 1024).toFixed(1)}/${(h.memory_total_mb / 1024).toFixed(0)}G)` : '';
+
+    const tgDot = !integ.telegram_enabled ? 'off' : (integ.telegram_token_set ? 'ok' : 'crit');
+    const tgTxt = !integ.telegram_enabled ? 'TG off' : (integ.telegram_token_set ? `TG ${integ.telegram_chats}` : 'TG err');
+    const whList = integ.webhooks || [];
+    const whOk = whList.filter(w => w.env_set).length;
+    const whDot = whList.length === 0 ? 'off' : (whOk === whList.length ? 'ok' : 'warn');
+    const hbDot = !integ.heartbeat_enabled ? 'off' : (integ.heartbeat_env_set ? 'ok' : 'warn');
+    const aiOn = integ.ai_provider && integ.ai_provider !== 'none';
+
+    const vBar = document.getElementById('vitalsBar');
+    vBar.innerHTML = `
+      <div class="vitals-group">
+        <span class="v-item">CPU <b>${(h.cpu_percent || 0).toFixed(1)}%</b></span>
+        <span class="v-item ${h.memory_percent >= 90 ? 'crit' : h.memory_percent >= 80 ? 'warn' : ''}">RAM <b>${(h.memory_percent || 0).toFixed(0)}%</b><span class="muted">${ramGB}</span></span>
+        <span class="v-item ${diskCls}">DISK ${esc(h.disk_mount || '/')} <b>${(h.disk_percent || 0).toFixed(1)}%${diskEtaStr}</b></span>
+        <span class="v-item">LOAD <b>${(h.load_1m || 0).toFixed(2)}</b></span>
+        <span class="v-item">UP <b>${fmtUptime(h.uptime_secs)}</b></span>
+      </div>
+      <div class="vitals-group" style="gap:7px;">
+        <span class="ch-pill" data-jump-rules title="Telegram Bot status"><i class="v-dot ${tgDot}"></i>${tgTxt}</span>
+        <span class="ch-pill" data-jump-rules title="Webhook sinks"><i class="v-dot ${whDot}"></i>WH ${whList.length ? `${whOk}/${whList.length}` : 'off'}</span>
+        <span class="ch-pill" data-jump-rules title="Dead-man's switch heartbeat"><i class="v-dot ${hbDot}"></i>HB ${integ.heartbeat_enabled ? 'on' : 'off'}</span>
+        <span class="ch-pill" data-jump-rules title="Layer 2 AI Explainer"><i class="v-dot ${aiOn ? 'ok' : 'off'}"></i>AI ${aiOn ? esc(integ.ai_provider) : 'off'}</span>
+      </div>`;
+    vBar.querySelectorAll('[data-jump-rules]').forEach(el => {
+      el.onclick = () => switchTab('rules');
+    });
+
+    // Conditional Operational Triage Banners (Approval Required / Active Deploy Snooze)
+    const stack = document.getElementById('triageBanners');
+    const parts = [];
+    (ov.pending_approvals || []).forEach(p => {
+      parts.push(`<div class="triage-banner approval">
+        <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
+          <span class="chip warn">APPROVAL NEEDED</span>
+          <div style="min-width:0;">
+            <div class="mono" style="font-size:13px; font-weight:600; color:#fff;">${esc(p.target)} · ${esc(p.detector)} <span class="muted" style="font-weight:500;">(TTL ${fmtCountdown(p.remaining_secs)})</span></div>
+            <div class="muted" style="font-size:12px; color:rgba(255,255,255,.78); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(p.summary)}</div>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-shrink:0;">
+          <button type="button" class="pill-action lime" style="height:32px; font-size:12px;" data-quick-approve="${esc(p.incident_id)}">Approve Fix</button>
+          <button type="button" class="pill-action" style="height:32px; font-size:12px;" data-quick-snooze="${esc(p.incident_id)}">Snooze 1h</button>
+          <button type="button" class="pill-action" style="height:32px; font-size:12px;" data-quick-inspect="${esc(p.incident_id)}">Inspect</button>
+        </div>
+      </div>`);
+    });
+    (ov.active_snoozes || []).forEach(sn => {
+      const rem = Math.max(0, sn.expires_at - (ov.now_unix_secs || Math.floor(Date.now() / 1000)));
+      parts.push(`<div class="triage-banner snooze">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+          <span class="chip lime">SNOOZED</span>
+          <span class="mono" style="font-size:12.5px; color:#fff;">target <b>${esc(sn.target)}</b> · ${esc(sn.reason || 'maintenance')} · ends in <b>${fmtCountdown(rem)}</b></span>
+        </div>
+        <button type="button" class="pill-action danger" style="height:30px; font-size:11.5px;" data-quick-unsnooze="${sn.id}">Resume Monitoring</button>
+      </div>`);
+    });
+    stack.innerHTML = parts.join('');
+
+    stack.querySelectorAll('[data-quick-approve]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const res = await apiFetch(`/api/incidents/${encodeURIComponent(btn.dataset.quickApprove)}/approve`, { method: 'POST' });
+          toast(res.message || 'Fix executed and verified');
+          await fetchOverview(true);
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      };
+    });
+    stack.querySelectorAll('[data-quick-snooze]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const res = await apiFetch(`/api/incidents/${encodeURIComponent(btn.dataset.quickSnooze)}/snooze`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ duration: '1h' }),
+          });
+          toast(res.message || 'Target snoozed');
+          await fetchOverview(true);
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      };
+    });
+    stack.querySelectorAll('[data-quick-inspect]').forEach(btn => {
+      btn.onclick = () => { switchTab('incidents'); selectIncident(btn.dataset.quickInspect); };
+    });
+    stack.querySelectorAll('[data-quick-unsnooze]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await apiFetch(`/api/snoozes/${btn.dataset.quickUnsnooze}`, { method: 'DELETE' });
+          toast('Snooze cancelled — monitoring resumed');
+          await fetchOverview(true);
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      };
+    });
+  }
+
+  // =========================================================================
   // Scaffold the 9 Bento Cards once (zero DOM thrashing on live SSE ticks!)
   // =========================================================================
 
@@ -1050,10 +1327,13 @@
   nw.innerHTML = `${bg(GR.blue)}<div class="in-c">
     <div class="row hrow" style="justify-content:space-between">
       <div class="ttl">Telemetry stream</div>
-      <div class="legend" id="nwLegend">
-        <span><i style="background:${COL.c1}"></i>CPU</span>
-        <span><i style="background:${COL.c2}"></i>Host RAM</span>
-        <span><i style="background:${COL.c3}"></i>Container</span>
+      <div class="row" style="gap:10px; flex-wrap:wrap; justify-content:flex-end;">
+        <div class="legend" id="nwLegend">
+          <span><i style="background:${COL.c1}"></i>CPU</span>
+          <span><i style="background:${COL.c2}"></i>Host RAM</span>
+          <span><i style="background:${COL.c3}"></i>Container</span>
+        </div>
+        <select id="nwFocusSelect" class="nw-select" aria-label="Focus telemetry target"></select>
       </div>
     </div>
     <div class="row nrow" style="margin-top:16px; align-items:flex-end; gap:16px">
@@ -1066,28 +1346,40 @@
     <svg class="nws" style="position:absolute; left:0; right:0; bottom:0; display:block" aria-hidden="true"></svg>
   </div><div class="rim"></div>`;
   const nwDot = createDotNumber(nw.querySelector('.nwn'), window.innerWidth < 520 ? 5.4 : 6.8);
-  let nwGrow = 0, nwRaf = 0, nwPoints = [];
+  let nwGrow = 0, nwRaf = 0, nwPoints = [], nwThirdLabel = 'RAM';
+  document.getElementById('nwFocusSelect').onchange = e => {
+    S.focusTarget = e.target.value;
+    if (S.overview) updateNW(S.overview, false);
+  };
 
   function buildStreamSeries(ov) {
     const cpuS = ov.host.cpu_series || [];
     const memS = ov.host.memory_series || [];
     const diskS = ov.host.disk_series || [];
     const containers = ov.containers || [];
-    const hotContainer = containers
-      .slice()
-      .sort((a, b) => {
-        const aUrg = a.oom_eta_hours != null && a.oom_eta_hours <= 4.0 ? a.oom_eta_hours : 1e9;
-        const bUrg = b.oom_eta_hours != null && b.oom_eta_hours <= 4.0 ? b.oom_eta_hours : 1e9;
-        if (aUrg !== bUrg) return aUrg - bUrg;
-        return b.mem_mb - a.mem_mb;
-      })[0];
+
+    let hotContainer = null;
+    if (S.focusTarget === '__host_disk__') {
+      hotContainer = null;
+    } else if (S.focusTarget !== 'auto') {
+      hotContainer = containers.find(c => c.name === S.focusTarget) || null;
+    }
+    if (!hotContainer && S.focusTarget !== '__host_disk__') {
+      hotContainer = containers
+        .filter(c => c.mem_mb > 0 || c.mem_series_mb.length > 0)
+        .sort((a, b) => {
+          const aUrg = a.oom_eta_hours != null && a.oom_eta_hours <= 4.0 ? a.oom_eta_hours : 1e9;
+          const bUrg = b.oom_eta_hours != null && b.oom_eta_hours <= 4.0 ? b.oom_eta_hours : 1e9;
+          if (aUrg !== bUrg) return aUrg - bUrg;
+          return b.mem_mb - a.mem_mb;
+        })[0] || null;
+    }
     const cSeries = hotContainer && hotContainer.mem_series_mb.length
       ? hotContainer.mem_series_mb.map(([t, mb]) => [t, hotContainer.mem_limit_mb > 0 ? Math.min(100, (mb / hotContainer.mem_limit_mb) * 100) : mb])
       : diskS;
 
     const n = Math.max(cpuS.length, memS.length, cSeries.length);
     if (n < 2) {
-      // Graceful flat baseline when fresh DB only has 0-1 samples yet
       const now = ov.now_unix_secs || Math.floor(Date.now() / 1000);
       const pts = [];
       for (let i = 0; i < 8; i++) {
@@ -1163,13 +1455,14 @@
         <path d="${band('f')}" fill="${COL.c1}" opacity=".95"/>
       </g>
       ${marks.map((idx, j) => {
-        const x = Math.min(W - 40, Math.max(40, X(idx)));
+        const x = Math.min(W - 44, Math.max(44, X(idx)));
         const p = D[idx];
-        const peakVal = Math.round(p.third) + '%';
+        const peakVal = `${Math.round(p.third)}% ${nwThirdLabel}`;
+        const pillColor = p.third >= 85 ? '#FF6B8B' : '#fff';
         return `<g style="opacity:${g > 0.6 ? 1 : 0}; transition:opacity .35s ${j * 0.07}s">
           <line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${top - 4}" y2="${Hh - bot + 4}" stroke="rgba(0,0,0,.55)" stroke-width="1.5"/>
-          <rect x="${(x - 30).toFixed(1)}" y="${top - 14}" width="60" height="22" rx="11" fill="#000"/>
-          <text x="${x.toFixed(1)}" y="${top + 1}" text-anchor="middle" font-size="11" font-weight="600" fill="#fff" font-family="Geist Mono, monospace">${peakVal}</text>
+          <rect x="${(x - 36).toFixed(1)}" y="${top - 14}" width="72" height="22" rx="11" fill="#000"/>
+          <text x="${x.toFixed(1)}" y="${top + 1}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${pillColor}" font-family="Geist Mono, monospace">${peakVal}</text>
           <rect x="${(x - 34).toFixed(1)}" y="${Hh - bot - 8}" width="68" height="22" rx="11" fill="#000"/>
           <text x="${x.toFixed(1)}" y="${Hh - bot + 7}" text-anchor="middle" font-size="10.5" font-weight="500" fill="rgba(255,255,255,.78)" font-family="Geist Mono, monospace">${esc(p.l)}</text>
         </g>`;
@@ -1184,7 +1477,7 @@
       const p = D[i];
       hl.setAttribute('x1', X(i)); hl.setAttribute('x2', X(i)); hl.setAttribute('opacity', 1);
       showTip(r.left + X(i) * z, r.top + (mid - lay[i].fsc) * z, fmtTime(p.t), [
-        ['Container / Disk', p.third.toFixed(1) + '%', COL.c3],
+        [nwThirdLabel === 'RAM' ? 'Container RAM' : 'Host Disk', p.third.toFixed(1) + '%', COL.c3],
         ['Host Memory', p.mem.toFixed(1) + '%', COL.c2],
         ['Host CPU', p.cpu.toFixed(1) + '%', COL.c1],
       ]);
@@ -1193,24 +1486,38 @@
   }
 
   function updateNW(ov, instant) {
+    // Sync focus dropdown options without breaking current selection
+    const sel = document.getElementById('nwFocusSelect');
+    const cList = (ov.containers || []).map(c => c.name);
+    const optKey = cList.join(',');
+    if (sel.dataset.key !== optKey) {
+      sel.dataset.key = optKey;
+      sel.innerHTML = `<option value="auto">Auto focus</option>`
+        + cList.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+        + `<option value="__host_disk__">Host Disk (${esc(ov.host.disk_mount || '/')})</option>`;
+      sel.value = S.focusTarget;
+    }
+
     const { pts, hotContainer } = buildStreamSeries(ov);
     nwPoints = pts;
+    nwThirdLabel = hotContainer ? 'RAM' : 'DSK';
     const leg = document.getElementById('nwLegend');
-    leg.innerHTML = `<span><i style="background:${COL.c1}"></i>CPU</span><span><i style="background:${COL.c2}"></i>Host RAM</span><span><i style="background:${COL.c3}"></i>${esc(hotContainer ? hotContainer.name : 'Disk /')}</span>`;
+    leg.innerHTML = `<span><i style="background:${COL.c1}"></i>CPU</span><span><i style="background:${COL.c2}"></i>Host RAM</span><span><i style="background:${COL.c3}"></i>${esc(hotContainer ? hotContainer.name : `Disk ${ov.host.disk_mount || '/'}`)}</span>`;
 
     if (hotContainer && hotContainer.mem_mb > 0) {
       nwDot.set(hotContainer.mem_mb, v => v.toFixed(1) + ' MB', instant);
       const dEl = nw.querySelector('.nwd');
-      if (hotContainer.oom_slope_mb_per_sec != null && hotContainer.oom_eta_hours != null) {
-        dEl.textContent = `↑ +${hotContainer.oom_slope_mb_per_sec.toFixed(2)} MB/s · ETA ${hotContainer.oom_eta_hours.toFixed(2)}h`;
+      if (hotContainer.oom_slope_mb_per_sec != null && hotContainer.oom_eta_hours != null && hotContainer.oom_eta_hours <= 4.0) {
+        dEl.textContent = `↑ +${hotContainer.oom_slope_mb_per_sec.toFixed(2)} MB/s · OOM ETA ${hotContainer.oom_eta_hours.toFixed(2)}h`;
       } else {
-        dEl.textContent = `● ${hotContainer.mem_percent.toFixed(1)}% of ${hotContainer.mem_limit_mb.toFixed(0)} MB`;
+        dEl.textContent = `● ${hotContainer.mem_percent.toFixed(1)}% of ${hotContainer.mem_limit_mb.toFixed(0)} MB (warn 85%)`;
       }
-      nw.querySelector('.nwc').textContent = `${hotContainer.name} · host CPU ${ov.host.cpu_percent.toFixed(1)}% · load ${ov.host.load_1m.toFixed(2)}`;
+      nw.querySelector('.nwc').textContent = `${hotContainer.name} · status ${hotContainer.status.replace('_', ' ')} · ${hotContainer.recent_heals} heal(s)`;
     } else {
-      nwDot.set(ov.host.memory_percent, v => v.toFixed(1) + '%', instant);
-      nw.querySelector('.nwd').textContent = `CPU ${ov.host.cpu_percent.toFixed(1)}% · Disk ${ov.host.disk_percent.toFixed(1)}%`;
-      nw.querySelector('.nwc').textContent = `Host telemetry · load 1m ${ov.host.load_1m.toFixed(2)}`;
+      nwDot.set(ov.host.disk_percent, v => v.toFixed(1) + '%', instant);
+      const etaTxt = ov.host.disk_eta_hours != null ? ` · ETA ${ov.host.disk_eta_hours.toFixed(1)}h` : '';
+      nw.querySelector('.nwd').textContent = `Disk ${ov.host.disk_mount || '/'} ${ov.host.disk_percent.toFixed(1)}%${etaTxt}`;
+      nw.querySelector('.nwc').textContent = `Host CPU ${ov.host.cpu_percent.toFixed(1)}% · RAM ${ov.host.memory_percent.toFixed(1)}% · load ${ov.host.load_1m.toFixed(2)}`;
     }
 
     cancelAnimationFrame(nwRaf);
@@ -1229,58 +1536,53 @@
     nwRaf = requestAnimationFrame(f);
   }
 
-  // 2. GRAPHITE HALF-GAUGE — Fleet Health & Guard Allocation
+  // 2. GRAPHITE HALF-GAUGE — LIVE Fleet Health (Containers + HTTP Probes)
   const allocEl = document.getElementById('alloc');
   allocEl.innerHTML = `${bg(GR.graph)}<div class="in-c">
     <div class="row" style="justify-content:space-between">
       <div class="ttl">Fleet health</div>
-      <span class="chip soft" id="allocModeChip">ARMED</span>
+      <span class="chip soft" id="allocModeChip">GUARDED</span>
     </div>
     <svg class="alg" width="300" height="168" viewBox="-150 -150 300 168" style="position:absolute; left:50%; margin-left:-150px; top:70px" aria-hidden="true"></svg>
     <div class="all" style="position:absolute; left:24px; right:24px; bottom:20px"></div>
   </div><div class="rim"></div>`;
 
   function updateAlloc(ov, instant) {
-    document.getElementById('allocModeChip').textContent = ov.dry_run ? 'DRY-RUN' : 'GUARDED';
-    const incs = ov.recent_incidents || [];
-    const healedOrResolved = incs.filter(i => i.state === 'cooldown' || i.state === 'resolved').length;
-    const awaiting = incs.filter(i => i.state === 'awaiting_approval').length;
-    const escalated = incs.filter(i => i.state === 'escalated' || i.state === 'opened').length;
-    const healthyContainers = (ov.containers || []).filter(c => c.status === 'healthy' || c.status === 'healed').length;
-
-    const okWeight = Math.max(healedOrResolved + healthyContainers, incs.length === 0 ? 1 : 0);
-    const sumW = Math.max(1, okWeight + awaiting + escalated);
+    document.getElementById('allocModeChip').textContent = ov.dry_run ? 'DRY-RUN' : 'LIVE FLEET';
+    const fl = ov.fleet_live || { healthy_units: 1, warning_units: 0, critical_units: 0, total_units: 1, live_health_percent: 100, open_circuits: [] };
+    const total = Math.max(1, fl.total_units);
     const fr = {
-      ok: okWeight / sumW,
-      await: awaiting / sumW,
-      esc: escalated / sumW,
+      ok: fl.healthy_units / total,
+      warn: fl.warning_units / total,
+      crit: fl.critical_units / total,
     };
 
     const n = 56, svg = allocEl.querySelector('.alg');
     let s = '';
     for (let i = 0; i <= n; i++) {
       const f = i / n, a = 180 + f * 180;
-      const cls = f <= fr.ok ? 'c2' : f <= fr.ok + fr.await ? 'c3' : 'c1';
+      const stroke = f <= fr.ok ? COL.c2 : f <= fr.ok + fr.warn ? COL.c3 : '#FF6B8B';
+      const op = f <= fr.ok + fr.warn ? '1' : (fl.critical_units > 0 ? '.88' : '.24');
       const [x1, y1] = P2(136, a), [x2, y2] = P2(i % 7 === 0 ? 112 : 118, a);
       const anim = instant ? '' : `opacity:0;animation:tk .38s ${i * 10}ms forwards`;
-      s += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${COL[cls]}" stroke-opacity="${cls === 'c1' ? '.34' : '1'}" stroke-width="3.2" stroke-linecap="round" style="${anim}"/>`;
+      s += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-opacity="${op}" stroke-width="3.2" stroke-linecap="round" style="${anim}"/>`;
     }
-    const pct = Math.round(fr.ok * 100);
+    const pct = fl.live_health_percent;
     s += `<text y="-22" text-anchor="middle" font-family="Geist, sans-serif" font-weight="200" font-size="52" fill="#fff" letter-spacing="-2">${pct}<tspan font-size="17" dy="-24" fill="${T2}">%</tspan></text>`;
-    s += `<text y="0" text-anchor="middle" font-size="12" font-weight="500" fill="${T3}" font-family="Geist, sans-serif">healthy / guarded</text>`;
+    s += `<text y="0" text-anchor="middle" font-size="12" font-weight="500" fill="${T3}" font-family="Geist, sans-serif">${fl.healthy_units}/${fl.total_units} services healthy live</text>`;
     svg.innerHTML = `<style>@keyframes tk{to{opacity:1}}</style>` + s;
 
     const rows = [
-      ['Healed / Healthy', fr.ok, `${healedOrResolved} rec`, 'c2', 'cooldown'],
-      ['Awaiting Approval', fr.await, `${awaiting} pend`, 'c3', 'awaiting_approval'],
-      ['Escalated / Open', fr.esc, `${escalated} esc`, 'c1', 'escalated'],
+      ['Healthy Services', fr.ok, `${fl.healthy_units} live`, COL.c2, 'cooldown'],
+      ['Awaiting / OOM Watch', fr.warn, `${fl.warning_units} watch`, COL.c3, 'awaiting_approval'],
+      ['Circuit Open / Down', fr.crit, `${fl.critical_units} crit`, '#FF6B8B', 'escalated'],
     ];
-    allocEl.querySelector('.all').innerHTML = rows.map(([label, f, val, c, stFilter], idx) => `
+    allocEl.querySelector('.all').innerHTML = rows.map(([label, f, val, color, stFilter], idx) => `
       <div class="row qrow" data-jump-state="${stFilter}" style="height:30px; ${idx ? 'border-top:1px solid rgba(255,255,255,.1)' : ''}">
-        <i style="width:8px; height:8px; border-radius:50%; background:${COL[c]}; flex-shrink:0"></i>
+        <i style="width:8px; height:8px; border-radius:50%; background:${color}; flex-shrink:0"></i>
         <span style="flex:1; min-width:0; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${label}</span>
         <span class="mono muted" style="width:42px; text-align:right">${Math.round(f * 100)}%</span>
-        <span class="mono" style="width:68px; text-align:right; font-size:12.5px">${val}</span>
+        <span class="mono" style="width:72px; text-align:right; font-size:12.5px">${val}</span>
       </div>`).join('');
 
     allocEl.querySelectorAll('[data-jump-state]').forEach(el => {
@@ -1292,7 +1594,7 @@
     });
   }
 
-  // 3. SOLID ACID-LIME KPI — Self-Healing Recovery Rate (high-contrast dark-on-lime)
+  // 3. DYNAMIC SELF-HEALING KPI — Solid Lime when nominal, Warning Amber-Coral when Circuit Breaker is Open!
   const retEl = document.getElementById('ret');
   retEl.innerHTML = `<div class="in-c">
     <div class="row" style="justify-content:space-between">
@@ -1300,25 +1602,48 @@
       <span class="chip rtc">0 heals</span>
     </div>
     <div style="position:absolute; left:22px; bottom:32px; display:flex; align-items:center; gap:8px">
-      <svg width="28" height="34" viewBox="0 0 34 40" aria-hidden="true">
+      <svg class="rt-ico" width="28" height="34" viewBox="0 0 34 40" aria-hidden="true">
         <path d="M17 37V5M5 17L17 5l12 12" fill="none" stroke="#0b0b0c" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <span class="big rtv" style="font-size:50px; font-weight:300; color:#0b0b0c">100%</span>
+      <span class="big rtv" style="font-size:48px; font-weight:300; color:#0b0b0c">100%</span>
     </div>
-    <div class="muted rtp" style="position:absolute; left:24px; bottom:14px; font-size:11.5px; font-weight:600">Capture-before-heal enforced</div>
+    <div class="muted rtp" style="position:absolute; left:24px; right:20px; bottom:14px; font-size:11.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Capture-before-heal enforced</div>
   </div><div class="rim"></div>`;
+  retEl.onclick = () => {
+    const openC = (S.overview && S.overview.fleet_live && S.overview.fleet_live.open_circuits) || [];
+    S.incFilter = openC.length > 0 ? 'escalated' : 'all';
+    syncIncFilterUI();
+    switchTab('incidents');
+  };
 
   function updateRet(ov, instant) {
     const audits = ov.healing_timeline || [];
     const executed = audits.filter(a => a.outcome !== 'blocked_circuit');
     const succeeded = executed.filter(a => a.outcome === 'success').length;
-    const blocked = audits.filter(a => a.outcome === 'blocked_circuit').length;
-    const rate = executed.length > 0 ? (succeeded / executed.length) * 100 : 100;
-    tweenText(retEl.querySelector('.rtv'), rate, v => v.toFixed(0) + '%', instant);
-    retEl.querySelector('.rtc').textContent = `+${succeeded} healed`;
-    retEl.querySelector('.rtp').textContent = blocked > 0
-      ? `${succeeded}/${executed.length} verified · ${blocked} circuit trips`
-      : `${succeeded} verified recoveries · 0 unsafe`;
+    const failed = executed.filter(a => a.outcome === 'failed').length;
+    const openCircuits = (ov.fleet_live && ov.fleet_live.open_circuits) || [];
+    const hasAlert = openCircuits.length > 0 || failed > 0;
+
+    retEl.className = `card ${hasAlert ? 'solid-warn' : 'solid'} h2 kpi`;
+    const ico = retEl.querySelector('.rt-ico');
+    if (hasAlert) {
+      ico.innerHTML = `<path d="M17 6L3 33h28L17 6z" fill="none" stroke="#0b0b0c" stroke-width="2.6" stroke-linejoin="round"/><path d="M17 16v8M17 28h.01" stroke="#0b0b0c" stroke-width="2.8" stroke-linecap="round"/>`;
+      retEl.querySelector('.rtc').textContent = openCircuits.length > 0
+        ? `${openCircuits.length} CIRCUIT OPEN`
+        : `${failed} FAILED`;
+      const denom = Math.max(1, executed.length + openCircuits.length);
+      const honestRate = (succeeded / denom) * 100;
+      tweenText(retEl.querySelector('.rtv'), honestRate, v => v.toFixed(0) + '%', instant);
+      retEl.querySelector('.rtp').textContent = openCircuits.length > 0
+        ? `Tripped: ${openCircuits.join(', ')} · click to inspect`
+        : `${succeeded}/${executed.length} verified · ${failed} failed`;
+    } else {
+      ico.innerHTML = `<path d="M17 37V5M5 17L17 5l12 12" fill="none" stroke="#0b0b0c" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+      const rate = executed.length > 0 ? (succeeded / executed.length) * 100 : 100;
+      tweenText(retEl.querySelector('.rtv'), rate, v => v.toFixed(0) + '%', instant);
+      retEl.querySelector('.rtc').textContent = `+${succeeded} healed`;
+      retEl.querySelector('.rtp').textContent = `${succeeded} verified recoveries · 0 circuit open`;
+    }
   }
 
   // 4. GLASS KPI — Daemon RSS Budget (Runway 36-tick meter)
@@ -1424,19 +1749,27 @@
       ['Drain templates', Math.max(tmplCount > 0 ? 0.06 : 0, tmplFrac), `${tmplCount} of ${maxClusters >= 1000 ? (maxClusters / 1000).toFixed(0) + 'K' : maxClusters}`],
       [probeLabel, probeFrac, probeRight],
     ];
-    goalsEl.innerHTML = `<div class="in-c">
+    const probePills = probes.length
+      ? `<div class="probe-strip">${probes.slice(0, 3).map(p => {
+          const dotCls = p.ok === true ? 'ok' : p.ok === false ? 'crit' : 'warn';
+          const lat = p.latency_ms != null ? `${Math.round(p.latency_ms)}ms` : '--';
+          return `<span class="probe-chip" title="${esc(p.url)}"><i class="v-dot ${dotCls}"></i>${esc(p.check_name)} ${p.ok === false ? 'ERR' : lat}</span>`;
+        }).join('')}</div>`
+      : '';
+    goalsEl.innerHTML = `<div class="in-c" style="padding:18px 22px">
       <div class="row" style="justify-content:space-between">
         <div class="cap">Guardrails</div>
         <span class="muted">${ov.stats.active_snoozes_count} snooze · ${ov.stats.suppressed_patterns_count} muted</span>
       </div>
       ${meters.map(([label, frac, right], k) => `
-        <div style="margin-top:${k ? 14 : 16}px">
-          <div class="row" style="justify-content:space-between; font-size:13px; font-weight:600">
+        <div style="margin-top:${k ? 10 : 12}px">
+          <div class="row" style="justify-content:space-between; font-size:12.5px; font-weight:600">
             <span>${esc(label)}</span>
-            <span class="mono" style="font-weight:500; font-size:12px">${esc(right)}</span>
+            <span class="mono" style="font-weight:500; font-size:11.5px">${esc(right)}</span>
           </div>
-          <svg width="100%" height="12" style="margin-top:8px; display:block" class="gl" data-f="${frac}" aria-hidden="true"></svg>
+          <svg width="100%" height="10" style="margin-top:6px; display:block" class="gl" data-f="${frac}" aria-hidden="true"></svg>
         </div>`).join('')}
+      ${probePills}
     </div>`;
     requestAnimationFrame(() => {
       goalsEl.querySelectorAll('.gl').forEach(svg => {
@@ -1444,7 +1777,7 @@
         let s = '';
         for (let i = 0; i < n; i++) {
           const x = 1 + i * (W - 2) / (n - 1), on = i / (n - 1) <= f && f > 0;
-          s += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${i % 8 === 0 ? 0 : 4}" y2="12" stroke="${on ? ACC : 'rgba(255,255,255,.26)'}" stroke-width="1.6" stroke-linecap="round"/>`;
+          s += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${i % 8 === 0 ? 0 : 3}" y2="10" stroke="${on ? ACC : 'rgba(255,255,255,.26)'}" stroke-width="1.6" stroke-linecap="round"/>`;
         }
         svg.innerHTML = s;
       });
@@ -1588,23 +1921,23 @@
     flowRaf = requestAnimationFrame(frame);
   }
 
-  // 8. WARM COPPER CARD — Containers & Live OOM Watch (with smooth mini-sparklines!)
+  // 8. WARM COPPER CARD — Containers & Live OOM Watch (Worst-First, ALL containers visible!)
   const crEl = document.getElementById('crypto');
-  crEl.innerHTML = `${bg(GR.copper)}<div class="in-c">
+  crEl.innerHTML = `${bg(GR.copper)}<div class="in-c" style="padding:18px 22px">
     <div class="row" style="justify-content:space-between">
       <div class="ttl">Containers</div>
-      <span class="muted">OOM watch</span>
+      <span class="muted" id="crMeta">Worst-first · OOM watch</span>
     </div>
-    <div class="row" style="margin-top:12px; align-items:flex-end; justify-content:space-between">
-      <span class="big crv">0 MB</span>
-      <span style="padding-bottom:4px"><span class="delta crd">● nominal</span></span>
+    <div class="row" style="margin-top:8px; align-items:flex-end; justify-content:space-between">
+      <span class="big crv" style="font-size:34px">0 MB</span>
+      <span style="padding-bottom:3px"><span class="delta crd">● nominal</span></span>
     </div>
-    <div class="crb" style="margin-top:14px"></div>
-    <div class="crl" style="position:absolute; left:24px; right:24px; bottom:14px"></div>
+    <div class="crb" style="margin-top:10px"></div>
+    <div class="crl" style="position:absolute; left:18px; right:18px; top:142px; bottom:10px; overflow-y:auto; padding:0 4px"></div>
   </div><div class="rim"></div>`;
 
   function containerSpark(seriesMb, idx, isRisk) {
-    const W = 88, H = 28;
+    const W = 74, H = 24;
     const vals = (seriesMb && seriesMb.length >= 2) ? seriesMb.map(p => p[1]) : [10, 10, 10];
     const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.18 || 1;
     const Y = v => H - 3 - ((v - lo + pad) / (hi - lo + 2 * pad)) * (H - 6);
@@ -1614,45 +1947,67 @@
       <defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
       <path d="${smoothPath(P)}L${end[0].toFixed(1)},${H}L${P[0][0].toFixed(1)},${H}Z" fill="url(#${gid})"/>
       <path d="${smoothPath(P)}" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="3" fill="${isRisk ? ACC : '#fff'}" stroke="rgba(0,0,0,.35)" stroke-width="1"/>
+      <circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="2.8" fill="${isRisk ? ACC : '#fff'}" stroke="rgba(0,0,0,.35)" stroke-width="1"/>
     </svg>`;
   }
 
   function updateCrypto(ov, instant) {
-    const list = (ov.containers || []).slice().sort((a, b) => b.mem_mb - a.mem_mb);
+    // Preserve backend Worst-First ordering so crashloops & open circuits are ALWAYS on top!
+    const list = ov.containers || [];
     const totalMb = list.reduce((acc, c) => acc + c.mem_mb, 0);
     tweenText(crEl.querySelector('.crv'), totalMb, x => x.toFixed(0) + ' MB', instant);
 
-    const leak = list.find(c => c.oom_slope_mb_per_sec != null && c.oom_eta_hours != null);
-    crEl.querySelector('.crd').textContent = leak
-      ? `↑ +${leak.oom_slope_mb_per_sec.toFixed(2)} MB/s`
-      : `${list.length} active`;
+    const openC = list.filter(c => c.circuit_open || c.status === 'crashing');
+    const leak = list.find(c => c.oom_risk && c.oom_slope_mb_per_sec != null && c.oom_eta_hours != null);
+    const crd = crEl.querySelector('.crd');
+    if (openC.length > 0) {
+      crd.className = 'delta crd crit';
+      crd.textContent = `! ${openC.length} circuit open`;
+    } else if (leak) {
+      crd.className = 'delta crd';
+      crd.textContent = `↑ +${leak.oom_slope_mb_per_sec.toFixed(2)} MB/s`;
+    } else {
+      crd.className = 'delta crd';
+      crd.textContent = `${list.length} monitored`;
+    }
+    document.getElementById('crMeta').textContent = `${list.length} units · worst-first`;
 
-    const top3 = list.slice(0, 3);
-    const shareSum = Math.max(0.01, top3.reduce((s, c) => s + Math.max(1, c.mem_mb), 0));
-    const shares = top3.map(c => Math.max(1, c.mem_mb) / shareSum);
+    const memRanked = list.filter(c => c.mem_mb > 0).sort((a, b) => b.mem_mb - a.mem_mb).slice(0, 3);
+    const shareSum = Math.max(0.01, memRanked.reduce((s, c) => s + c.mem_mb, 0));
+    const shares = memRanked.map(c => c.mem_mb / shareSum);
 
-    if (top3.length) {
-      crEl.querySelector('.crb').innerHTML = `
-        <div style="display:flex; gap:3px; height:6px">
+    if (list.length) {
+      crEl.querySelector('.crb').innerHTML = memRanked.length ? `
+        <div style="display:flex; gap:3px; height:5px">
           ${shares.map((f, i) => `<div style="flex:0 0 calc(${(f * 100).toFixed(1)}% - 2px); border-radius:3px; background:rgba(255,255,255,${[0.95, 0.6, 0.32][i] || 0.25})"></div>`).join('')}
         </div>
-        <div style="display:flex; gap:6px; margin-top:7px; overflow:hidden">
-          ${top3.map((c, i) => `<span class="mono muted" style="font-size:10.5px; white-space:nowrap">${esc(c.name.replace('chaos-', ''))} ${Math.round(shares[i] * 100)}%</span>`).join('')}
-        </div>`;
+        <div style="display:flex; gap:8px; margin-top:5px; overflow:hidden">
+          ${memRanked.map((c, i) => `<span class="mono muted" style="font-size:10px; white-space:nowrap">${esc(c.name.replace('chaos-', ''))} ${Math.round(shares[i] * 100)}%</span>`).join('')}
+        </div>` : '';
 
-      crEl.querySelector('.crl').innerHTML = top3.map((c, i) => {
-        const risk = c.oom_eta_hours != null && c.oom_eta_hours <= 4.0;
-        const subRight = risk ? `ETA ${c.oom_eta_hours.toFixed(2)}h` : `${c.mem_percent.toFixed(0)}% lim`;
-        return `<div class="row qrow" data-ctarget="${esc(c.name)}" style="height:50px; ${i ? 'border-top:1px solid rgba(255,255,255,.1)' : ''}">
+      crEl.querySelector('.crl').innerHTML = list.map((c, i) => {
+        const isCrit = c.status === 'circuit_open' || c.status === 'crashing' || c.status === 'escalated';
+        const isWarn = c.status === 'awaiting_approval' || c.status === 'oom_watch' || c.oom_risk;
+        const dotCls = isCrit ? 'crit' : isWarn ? 'warn' : 'ok';
+        const statusLabel = c.status.replace('_', ' ');
+        const subRight = c.circuit_open ? 'CIRCUIT OPEN'
+          : c.status === 'crashing' ? 'CRASHING'
+          : (c.oom_eta_hours != null && c.oom_eta_hours <= 4.0) ? `ETA ${c.oom_eta_hours.toFixed(2)}h`
+          : `${c.mem_percent.toFixed(0)}% lim`;
+        const rightCol = isCrit ? '#FF8AA4' : (isWarn ? ACC : T3);
+        const middleVis = (c.mem_mb === 0 && isCrit)
+          ? `<span class="chip crit" style="height:20px; font-size:10px;">DOWN</span>`
+          : containerSpark(c.mem_series_mb, i, isWarn);
+        return `<div class="row qrow" data-ctarget="${esc(c.name)}" style="height:42px; gap:8px; ${i ? 'border-top:1px solid rgba(255,255,255,.1)' : ''}">
+          <i class="v-dot ${dotCls}"></i>
           <div style="flex:1; min-width:0">
-            <div style="font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${esc(c.name)}</div>
-            <div class="mono muted" style="font-size:11px">CPU ${c.cpu_percent.toFixed(1)}% · ${esc(c.status)}</div>
+            <div style="font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${esc(c.name)}</div>
+            <div class="mono muted" style="font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${esc(statusLabel)} · CPU ${c.cpu_percent.toFixed(1)}%</div>
           </div>
-          ${containerSpark(c.mem_series_mb, i, risk)}
-          <div style="width:74px; text-align:right">
-            <div class="mono" style="font-size:12.5px">${c.mem_mb.toFixed(1)}M</div>
-            <div class="mono" style="font-size:10.5px; color:${risk ? ACC : T3}">${esc(subRight)}</div>
+          ${middleVis}
+          <div style="width:74px; text-align:right; flex-shrink:0">
+            <div class="mono" style="font-size:12px">${c.mem_mb.toFixed(1)}M</div>
+            <div class="mono" style="font-size:10px; color:${rightCol}">${esc(subRight)}</div>
           </div>
         </div>`;
       }).join('');
@@ -1967,6 +2322,52 @@
   async function loadRules() {
     const ov = S.overview;
     if (ov) {
+      document.getElementById('probesTableBody').innerHTML = (ov.http_probes || []).length
+        ? ov.http_probes.map(p => `
+          <tr>
+            <td class="mono"><strong>${esc(p.check_name)}</strong><div class="muted" style="font-size:11px;">${esc(p.url)}</div></td>
+            <td class="mono muted">${esc(p.target)}</td>
+            <td><span class="chip ${p.ok === true ? 'ok' : p.ok === false ? 'crit' : 'warn'}">${p.ok === true ? '200 OK' : p.ok === false ? 'FAILING' : 'PENDING'}</span></td>
+            <td class="mono muted">${p.latency_ms != null ? p.latency_ms.toFixed(1) + ' ms' : '--'}</td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" class="empty">No HTTP health probes configured.</td></tr>';
+
+      const integ = ov.integrations || {};
+      const whList = integ.webhooks || [];
+      const chanRows = [
+        [
+          'Telegram Bot',
+          !integ.telegram_enabled ? ['soft', 'DISABLED'] : (integ.telegram_token_set ? ['ok', 'CONNECTED'] : ['crit', 'TOKEN MISSING']),
+          integ.telegram_enabled ? `${integ.telegram_chats} allowed chat(s)` : 'Enable in aegisd.toml for interactive approvals',
+        ],
+        [
+          'Webhooks',
+          whList.length === 0 ? ['soft', 'NONE'] : (whList.every(w => w.env_set) ? ['ok', `${whList.length} READY`] : ['warn', 'ENV MISSING']),
+          whList.length ? whList.map(w => `${w.name} (${w.kind})`).join(', ') : 'Discord, Slack, or generic webhook sinks',
+        ],
+        [
+          'Heartbeat (Dead-Man)',
+          !integ.heartbeat_enabled ? ['soft', 'OFF'] : (integ.heartbeat_env_set ? ['ok', 'ACTIVE'] : ['warn', 'URL MISSING']),
+          integ.heartbeat_enabled ? `Every ${integ.heartbeat_interval_secs}s` : 'Configure heartbeat.url_env for external uptime ping',
+        ],
+        [
+          'Layer 2 AI Explainer',
+          integ.ai_provider && integ.ai_provider !== 'none' ? ['lime', integ.ai_provider.toUpperCase()] : ['soft', 'OFF'],
+          integ.ai_provider && integ.ai_provider !== 'none' ? `model: ${integ.ai_model || 'default'}` : 'Optional Ollama / BYOK root-cause hints',
+        ],
+        [
+          'Docker Engine',
+          integ.docker_enabled ? ['ok', 'MONITORING'] : ['soft', 'OFF'],
+          `${(ov.containers || []).length} container(s) tracked`,
+        ],
+      ];
+      document.getElementById('channelsTableBody').innerHTML = chanRows.map(([name, [cls, st], det]) => `
+        <tr>
+          <td style="font-weight:600">${esc(name)}</td>
+          <td><span class="chip ${cls}">${esc(st)}</span></td>
+          <td class="muted mono" style="font-size:11.5px;">${esc(det)}</td>
+        </tr>`).join('');
+
       document.getElementById('playbooksTableBody').innerHTML = (ov.playbooks || []).length
         ? ov.playbooks.map(pb => `
           <tr>
@@ -2035,6 +2436,7 @@
       `SQLite WAL (${ov.stats.metric_samples_count} samples) · ${ov.dry_run ? 'DRY-RUN' : 'ARMED'} · 0 unsafe`;
 
     if (S.activeTab === 'overview') {
+      updateVitalsAndBanners(ov);
       updateNW(ov, instant);
       updateAlloc(ov, instant);
       updateRet(ov, instant);
@@ -2131,6 +2533,24 @@
   document.getElementById('incSearchInput').oninput = e => {
     S.incSearch = e.target.value;
     renderIncidentsTable();
+  };
+  document.getElementById('resolveAllBtn').onclick = async () => {
+    const btn = document.getElementById('resolveAllBtn');
+    btn.disabled = true;
+    try {
+      const res = await apiFetch('/api/incidents/resolve-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'escalated' }),
+      });
+      toast(res.message || 'Escalated incidents resolved');
+      await fetchOverview(true);
+      renderIncidentsTable();
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
   };
 
   let tmplTimer = null;

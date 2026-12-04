@@ -85,7 +85,8 @@ pub struct HealEngine {
     docker: Option<Docker>,
     correlator: Mutex<IncidentCorrelator>,
     circuit: Mutex<CircuitBreaker>,
-    self_restarted_until: Mutex<HashMap<String, i64>>,
+    /// Tracks `(restart_started, exec_finished, grace_until)` per target for self-initiated `DockerRestart`.
+    self_restart_windows: Mutex<HashMap<String, (i64, i64, i64)>>,
     blast_radius_sem: Arc<Semaphore>,
     dry_run_override: bool,
 }
@@ -111,7 +112,7 @@ impl HealEngine {
             docker,
             correlator: Mutex::new(correlator),
             circuit: Mutex::new(circuit),
-            self_restarted_until: Mutex::new(HashMap::new()),
+            self_restart_windows: Mutex::new(HashMap::new()),
             blast_radius_sem: Arc::new(Semaphore::new(max_concurrent)),
             dry_run_override,
         }
@@ -137,16 +138,44 @@ impl HealEngine {
         recent_logs: Vec<String>,
         metric_context: Value,
     ) -> Result<Option<HealEvent>> {
-        // Ignore SIGKILL (137) / SIGTERM (143) container_exit signals caused by aegisd's own DockerRestart.
-        if signal.detector == aegis_core::DetectorKind::ContainerExit
-            && signal
+        // Ignore container_exit signals caused by aegisd's own DockerRestart (even if dequeued
+        // after `verify_post_heal` finishes or triggered from a separate `aegisd web` process).
+        if signal.detector == aegis_core::DetectorKind::ContainerExit {
+            let now = self.clock.now_unix_secs();
+            let is_stop_signal = signal
                 .evidence
                 .iter()
-                .any(|e| e == "exit_code=137" || e == "exit_code=143")
-        {
-            let now = self.clock.now_unix_secs();
-            let guard = self.self_restarted_until.lock().await;
-            if guard.get(&signal.target).is_some_and(|&until| now <= until) {
+                .any(|e| e == "exit_code=137" || e == "exit_code=143");
+            let guard = self.self_restart_windows.lock().await;
+            if let Some(&(started, exec_done, grace_until)) = guard.get(&signal.target) {
+                let died_during_restart = signal.timestamp_secs >= started
+                    && signal.timestamp_secs <= exec_done.saturating_add(1);
+                let stop_in_grace =
+                    is_stop_signal && (signal.timestamp_secs <= grace_until || now <= grace_until);
+                if died_during_restart || stop_in_grace {
+                    tracing::debug!(
+                        target = %signal.target,
+                        signal_ts = signal.timestamp_secs,
+                        "suppressing container_exit caused by aegisd's own DockerRestart"
+                    );
+                    return Ok(None);
+                }
+            }
+            drop(guard);
+
+            if is_stop_signal
+                && let Ok(recent_audits) = self.store.list_recent_healing_audits(8)
+                && recent_audits.iter().any(|a| {
+                    a.target == signal.target
+                        && a.action_type == "docker_restart"
+                        && ((now - a.executed_at).abs() <= 15
+                            || (signal.timestamp_secs - a.executed_at).abs() <= 15)
+                })
+            {
+                tracing::debug!(
+                    target = %signal.target,
+                    "suppressing SIGKILL/SIGTERM container_exit matching recent docker_restart audit"
+                );
                 return Ok(None);
             }
         }
@@ -653,18 +682,20 @@ impl HealEngine {
         )?;
 
         let dry_run = self.is_dry_run();
+        let restart_started_at = self.clock.now_unix_secs().saturating_sub(1);
         if !dry_run
             && let aegis_core::PlaybookAction::DockerRestart { timeout_secs } = playbook.action
         {
-            let suppress_until = self
-                .clock
-                .now_unix_secs()
+            let est_end = restart_started_at
                 .saturating_add(timeout_secs as i64)
-                .saturating_add(5);
-            self.self_restarted_until
-                .lock()
-                .await
-                .insert(incident.target.clone(), suppress_until);
+                .saturating_add(2);
+            let grace_until = est_end
+                .saturating_add(playbook.verify_delay_secs as i64)
+                .saturating_add(12);
+            self.self_restart_windows.lock().await.insert(
+                incident.target.clone(),
+                (restart_started_at, est_end, grace_until),
+            );
         }
 
         let exec_res = self
@@ -678,9 +709,13 @@ impl HealEngine {
                 aegis_core::PlaybookAction::DockerRestart { .. }
             )
         {
-            self.self_restarted_until.lock().await.insert(
+            let exec_done = self.clock.now_unix_secs();
+            let grace_until = exec_done
+                .saturating_add(playbook.verify_delay_secs as i64)
+                .saturating_add(10);
+            self.self_restart_windows.lock().await.insert(
                 incident.target.clone(),
-                self.clock.now_unix_secs().saturating_add(2),
+                (restart_started_at, exec_done, grace_until),
             );
         }
 
@@ -959,6 +994,30 @@ verify_delay_secs = 0
             .unwrap();
         assert!(matches!(ev1, HealEvent::Healed { .. }));
         assert_eq!(exec.recorded_calls().len(), 1);
+
+        // Delayed SIGKILL (137) die event emitted during our own DockerRestart must be suppressed.
+        clock.advance_secs(4);
+        let self_exit = engine
+            .handle_signal(
+                AnomalySignal {
+                    timestamp_secs: 1_700_000_000,
+                    target: "my-worker".into(),
+                    detector: DetectorKind::ContainerExit,
+                    severity: IncidentSeverity::Critical,
+                    score: 10.0,
+                    pattern_hash: "exit137".into(),
+                    summary: "Container my-worker exited with code 137".into(),
+                    evidence: vec!["exit_code=137".into()],
+                },
+                vec![],
+                json!({}),
+            )
+            .await
+            .unwrap();
+        assert!(
+            self_exit.is_none(),
+            "self-initiated DockerRestart exit_code=137 must be suppressed"
+        );
 
         // Advance past cooldown (60s) and correlation window -> Attempt #2 -> Healed.
         clock.advance_secs(70);

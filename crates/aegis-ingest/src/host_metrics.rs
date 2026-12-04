@@ -215,6 +215,11 @@ pub fn current_process_rss_bytes() -> Option<u64> {
     sys.process(pid).map(sysinfo::Process::memory)
 }
 
+/// Returns host system uptime in seconds, if supported on the current platform.
+pub fn host_uptime_secs() -> Option<u64> {
+    System::uptime().ok().filter(|&u| u > 0)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HttpProbeResult {
     pub check_name: String,

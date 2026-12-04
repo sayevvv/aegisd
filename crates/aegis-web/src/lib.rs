@@ -7,15 +7,15 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_core::config::parse_duration_secs;
+use aegis_core::config::{AiProvider, WebhookKind, parse_duration_secs};
 use aegis_core::{
-    AegisConfig, AegisError, Clock, ForensicBundle, HealingAuditEntry, Incident, IncidentState,
-    Result as AegisResult, SystemClock,
+    AegisConfig, AegisError, Clock, ForensicBundle, HealingAuditEntry, HealingOutcome, Incident,
+    IncidentState, Result as AegisResult, SystemClock,
 };
 use aegis_detect::ResourceForecaster;
 use aegis_heal::{ApprovalActionResult, ApprovalDecision, HealEngine, LiveActionExecutor};
-use aegis_ingest::current_process_rss_bytes;
 use aegis_ingest::docker::connect_docker_negotiated;
+use aegis_ingest::{current_process_rss_bytes, host_uptime_secs};
 use aegis_store::{
     ActiveSnooze, AegisStore, LogTemplateRecord, RecentHealingAudit, StoreStats, SuppressedPattern,
 };
@@ -52,7 +52,10 @@ pub struct HostTelemetrySummary {
     pub memory_used_mb: f64,
     pub memory_total_mb: f64,
     pub load_1m: f64,
+    pub disk_mount: String,
     pub disk_percent: f64,
+    pub disk_eta_hours: Option<f64>,
+    pub uptime_secs: Option<u64>,
     pub cpu_series: Vec<(i64, f64)>,
     pub memory_series: Vec<(i64, f64)>,
     pub disk_series: Vec<(i64, f64)>,
@@ -68,9 +71,56 @@ pub struct ContainerHealthCard {
     pub oom_slope_mb_per_sec: Option<f64>,
     pub oom_eta_hours: Option<f64>,
     pub oom_r_squared: Option<f64>,
+    pub oom_risk: bool,
+    pub circuit_open: bool,
+    pub recent_heals: usize,
+    pub latest_incident_id: Option<String>,
     pub mem_series_mb: Vec<(i64, f64)>,
     pub active_incidents: usize,
     pub status: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FleetLiveHealth {
+    pub healthy_units: usize,
+    pub warning_units: usize,
+    pub critical_units: usize,
+    pub total_units: usize,
+    pub live_health_percent: u8,
+    pub open_circuits: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PendingApprovalBanner {
+    pub incident_id: String,
+    pub target: String,
+    pub detector: String,
+    pub summary: String,
+    pub playbook_id: Option<String>,
+    pub expires_at: i64,
+    pub remaining_secs: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WebhookStatus {
+    pub name: String,
+    pub kind: String,
+    pub env_set: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct IntegrationsStatus {
+    pub telegram_enabled: bool,
+    pub telegram_token_set: bool,
+    pub telegram_chats: usize,
+    pub webhooks: Vec<WebhookStatus>,
+    pub heartbeat_enabled: bool,
+    pub heartbeat_env_set: bool,
+    pub heartbeat_interval_secs: u64,
+    pub ai_provider: String,
+    pub ai_model: String,
+    pub docker_enabled: bool,
+    pub http_checks_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -110,14 +160,23 @@ pub struct OverviewPayload {
     pub drain_max_clusters: usize,
     pub process_rss_mb: Option<f64>,
     pub stats: StoreStats,
+    pub fleet_live: FleetLiveHealth,
     pub host: HostTelemetrySummary,
     pub containers: Vec<ContainerHealthCard>,
     pub http_probes: Vec<HttpProbeCard>,
+    pub pending_approvals: Vec<PendingApprovalBanner>,
+    pub integrations: IntegrationsStatus,
     pub recent_incidents: Vec<Incident>,
     pub healing_timeline: Vec<RecentHealingAudit>,
     pub detector_counts: Vec<DetectorBucket>,
     pub active_snoozes: Vec<ActiveSnooze>,
     pub playbooks: Vec<PlaybookSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolveAllBody {
+    state: Option<String>,
+    target: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -237,6 +296,7 @@ pub fn build_router(state: Arc<WebAppState>) -> Router {
         .route("/stream", get(api_stream))
         .route("/metrics", get(api_metrics))
         .route("/incidents", get(api_incidents_list))
+        .route("/incidents/resolve-all", post(api_incidents_resolve_all))
         .route("/incidents/{id}", get(api_incident_detail))
         .route("/incidents/{id}/approve", post(api_incident_approve))
         .route("/incidents/{id}/resolve", post(api_incident_resolve))
@@ -338,6 +398,7 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
         60,
     )?;
 
+    let disk_forecast = ResourceForecaster::forecast_points(&disk_series, 100.0);
     let host = HostTelemetrySummary {
         cpu_percent: latest_map
             .get(&(node.clone(), "host_cpu_percent".into()))
@@ -361,14 +422,32 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
             .get(&(node.clone(), "host_load_1m".into()))
             .copied()
             .unwrap_or(0.0),
+        disk_mount: disk_mount.to_string(),
         disk_percent: latest_map
             .get(&(disk_mount.to_string(), "disk_used_percent".into()))
             .copied()
             .unwrap_or(0.0),
+        disk_eta_hours: disk_forecast.map(|f| f.eta_hours),
+        uptime_secs: host_uptime_secs(),
         cpu_series,
         memory_series,
         disk_series,
     };
+
+    // Identify targets with an unresolved escalated incident whose audit shows BlockedCircuit.
+    let escalated_ids: BTreeSet<&str> = recent_incidents
+        .iter()
+        .filter(|i| i.state == IncidentState::Escalated)
+        .map(|i| i.id.as_str())
+        .collect();
+    let mut open_circuit_targets: BTreeSet<String> = BTreeSet::new();
+    for audit in &healing_timeline {
+        if audit.outcome == HealingOutcome::BlockedCircuit
+            && escalated_ids.contains(audit.incident_id.as_str())
+        {
+            open_circuit_targets.insert(audit.target.clone());
+        }
+    }
 
     // Discover container targets from both metric telemetry and config include_containers.
     let mut container_names: BTreeSet<String> = BTreeSet::new();
@@ -383,6 +462,7 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
         }
     }
 
+    let oom_warn_h = state.config.detectors.oom_eta_warn_hours;
     let mut containers = Vec::with_capacity(container_names.len());
     for cname in container_names {
         let mem_bytes = latest_map
@@ -429,21 +509,43 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
             .iter()
             .filter(|i| i.target == cname && i.state.is_active())
             .count();
+        let latest_inc = recent_incidents.iter().find(|i| i.target == cname);
+        let circuit_open = open_circuit_targets.contains(&cname);
+        let oom_risk = forecast
+            .map(|f| f.eta_hours.is_finite() && f.eta_hours <= oom_warn_h)
+            .unwrap_or(false)
+            || mem_pct >= 85.0;
+        let recent_heals = healing_timeline
+            .iter()
+            .filter(|h| h.target == cname && h.outcome == HealingOutcome::Success)
+            .count();
 
-        let status = if recent_incidents
+        let has_awaiting = recent_incidents
             .iter()
-            .any(|i| i.target == cname && i.state == IncidentState::AwaitingApproval)
-        {
+            .any(|i| i.target == cname && i.state == IncidentState::AwaitingApproval);
+        let has_escalated_exit = recent_incidents.iter().any(|i| {
+            i.target == cname
+                && i.state == IncidentState::Escalated
+                && i.detector == aegis_core::DetectorKind::ContainerExit
+        });
+        let has_escalated = recent_incidents
+            .iter()
+            .any(|i| i.target == cname && i.state == IncidentState::Escalated);
+        let has_healed = recent_incidents
+            .iter()
+            .any(|i| i.target == cname && i.state == IncidentState::Cooldown);
+
+        let status = if circuit_open {
+            "circuit_open".to_string()
+        } else if has_awaiting {
             "awaiting_approval".to_string()
-        } else if recent_incidents
-            .iter()
-            .any(|i| i.target == cname && i.state == IncidentState::Escalated)
-        {
+        } else if has_escalated_exit && mem_bytes == 0.0 {
+            "crashing".to_string()
+        } else if has_escalated {
             "escalated".to_string()
-        } else if recent_incidents
-            .iter()
-            .any(|i| i.target == cname && i.state == IncidentState::Cooldown)
-        {
+        } else if oom_risk {
+            "oom_watch".to_string()
+        } else if has_healed {
             "healed".to_string()
         } else if mem_bytes > 0.0 || cpu_pct > 0.0 {
             "healthy".to_string()
@@ -460,11 +562,32 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
             oom_slope_mb_per_sec: forecast.map(|f| f.slope_per_sec / (1024.0 * 1024.0)),
             oom_eta_hours: forecast.map(|f| f.eta_hours),
             oom_r_squared: forecast.map(|f| f.r_squared),
+            oom_risk,
+            circuit_open,
+            recent_heals,
+            latest_incident_id: latest_inc.map(|i| i.id.clone()),
             mem_series_mb,
             active_incidents: active_inc,
             status,
         });
     }
+
+    // Sort containers Worst-First so crashloops & open circuits are NEVER hidden below healthy apps.
+    containers.sort_by(|a, b| {
+        container_severity_rank(&a.status)
+            .cmp(&container_severity_rank(&b.status))
+            .then_with(|| {
+                b.mem_percent
+                    .partial_cmp(&a.mem_percent)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| {
+                b.mem_mb
+                    .partial_cmp(&a.mem_mb)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
 
     let mut http_probes = Vec::with_capacity(state.config.sources.http_checks.len());
     for check in &state.config.sources.http_checks {
@@ -483,6 +606,96 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
             latency_series,
         });
     }
+
+    // Compute LIVE fleet health from monitored units (containers + HTTP probes), not historical rows.
+    let mut healthy_units = 0usize;
+    let mut warning_units = 0usize;
+    let mut critical_units = 0usize;
+    for c in &containers {
+        match c.status.as_str() {
+            "circuit_open" | "crashing" | "escalated" => critical_units += 1,
+            "awaiting_approval" | "oom_watch" => warning_units += 1,
+            _ => healthy_units += 1,
+        }
+    }
+    for p in &http_probes {
+        match p.ok {
+            Some(true) => healthy_units += 1,
+            Some(false) => critical_units += 1,
+            None => warning_units += 1,
+        }
+    }
+    let total_units = healthy_units + warning_units + critical_units;
+    let live_health_percent = (healthy_units * 100)
+        .checked_div(total_units)
+        .unwrap_or(100) as u8;
+    let fleet_live = FleetLiveHealth {
+        healthy_units,
+        warning_units,
+        critical_units,
+        total_units,
+        live_health_percent,
+        open_circuits: open_circuit_targets.into_iter().collect(),
+    };
+
+    // Active approval requests for 1-click Overview banner triage.
+    let mut pending_approvals = Vec::new();
+    for inc in &recent_incidents {
+        if inc.state == IncidentState::AwaitingApproval
+            && let Ok(Some(req)) = state.store.get_pending_approval_for_incident(&inc.id)
+        {
+            pending_approvals.push(PendingApprovalBanner {
+                incident_id: inc.id.clone(),
+                target: inc.target.clone(),
+                detector: inc.detector.as_str().to_string(),
+                summary: inc.summary.clone(),
+                playbook_id: inc.playbook_id.clone(),
+                expires_at: req.expires_at,
+                remaining_secs: req.expires_at.saturating_sub(now).max(0),
+            });
+        }
+    }
+
+    let webhooks = state
+        .config
+        .webhooks
+        .iter()
+        .map(|w| WebhookStatus {
+            name: w.name.clone(),
+            kind: match w.kind {
+                WebhookKind::Discord => "discord".into(),
+                WebhookKind::Slack => "slack".into(),
+                WebhookKind::Generic => "generic".into(),
+            },
+            env_set: std::env::var(&w.url_env)
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false),
+        })
+        .collect();
+    let ai_provider = match state.config.ai_explainer.provider {
+        AiProvider::None => "none",
+        AiProvider::Ollama => "ollama",
+        AiProvider::OpenaiCompatible => "openai_compatible",
+    }
+    .to_string();
+    let integrations = IntegrationsStatus {
+        telegram_enabled: state.config.telegram.enabled,
+        telegram_token_set: std::env::var(&state.config.telegram.bot_token_env)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false),
+        telegram_chats: state.config.telegram.allowed_chat_ids.len(),
+        webhooks,
+        heartbeat_enabled: state.config.heartbeat.enabled,
+        heartbeat_env_set: state.config.heartbeat.enabled
+            && std::env::var(&state.config.heartbeat.url_env)
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false),
+        heartbeat_interval_secs: state.config.heartbeat.interval_secs,
+        ai_provider,
+        ai_model: state.config.ai_explainer.model.clone(),
+        docker_enabled: state.config.sources.docker.enabled,
+        http_checks_count: state.config.sources.http_checks.len(),
+    };
 
     let playbooks = state
         .config
@@ -530,15 +743,31 @@ fn build_overview(state: &WebAppState, window_secs: u64) -> AegisResult<Overview
         drain_max_clusters: state.config.drain.max_clusters,
         process_rss_mb: current_process_rss_bytes().map(|b| b as f64 / (1024.0 * 1024.0)),
         stats,
+        fleet_live,
         host,
         containers,
         http_probes,
+        pending_approvals,
+        integrations,
         recent_incidents,
         healing_timeline,
         detector_counts,
         active_snoozes,
         playbooks,
     })
+}
+
+fn container_severity_rank(status: &str) -> u8 {
+    match status {
+        "circuit_open" => 0,
+        "crashing" => 1,
+        "awaiting_approval" => 2,
+        "escalated" => 3,
+        "oom_watch" => 4,
+        "healed" => 5,
+        "healthy" => 6,
+        _ => 7,
+    }
 }
 
 fn series_pairs(
@@ -738,6 +967,52 @@ async fn api_incident_resolve(
         Ok(None) => api_error(StatusCode::NOT_FOUND, format!("incident '{id}' not found")),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
+}
+
+async fn api_incidents_resolve_all(
+    State(state): State<Arc<WebAppState>>,
+    body: Option<Json<ResolveAllBody>>,
+) -> Response {
+    let target_filter = body
+        .as_ref()
+        .and_then(|b| b.target.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let state_mode = body
+        .as_ref()
+        .and_then(|b| b.state.as_deref())
+        .unwrap_or("escalated");
+
+    let list = match state.store.list_incidents(None, target_filter, 200) {
+        Ok(l) => l,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    };
+
+    let mut resolved_count = 0usize;
+    for inc in list {
+        let should_resolve = match state_mode {
+            "all" | "active" => inc.state.is_active(),
+            _ => inc.state == IncidentState::Escalated,
+        };
+        if should_resolve
+            && state
+                .heal_engine
+                .resolve_incident(&inc.id)
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            resolved_count += 1;
+        }
+    }
+
+    Json(json!({
+        "status": "resolved",
+        "resolved_count": resolved_count,
+        "message": format!("Resolved {resolved_count} incident(s) and reset circuit breakers"),
+    }))
+    .into_response()
 }
 
 async fn api_incident_mark_normal(
@@ -1121,6 +1396,11 @@ verify_delay_secs = 0
         let overview: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(overview["node_name"], "vps-web-test");
         assert_eq!(overview["stats"]["active_incidents_count"], 1);
+        assert_eq!(overview["pending_approvals"].as_array().unwrap().len(), 1);
+        assert_eq!(overview["containers"][0]["name"], "postgres");
+        assert_eq!(overview["containers"][0]["status"], "awaiting_approval");
+        assert!(overview["fleet_live"]["total_units"].as_u64().unwrap() >= 2);
+        assert_eq!(overview["integrations"]["http_checks_count"], 1);
 
         // 3. Detail includes redacted logs and Markdown export.
         let resp = app
@@ -1177,6 +1457,7 @@ verify_delay_secs = 0
 
         // 6. Create snooze via Web API.
         let resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -1191,6 +1472,20 @@ verify_delay_secs = 0
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(state.store.is_snoozed("api", 1_700_000_005).unwrap());
+
+        // 7. Bulk resolve endpoint cleans up active incidents cleanly.
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/incidents/resolve-all")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"state":"all"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 
     #[tokio::test]
