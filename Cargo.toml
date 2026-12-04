@@ -4,6 +4,8 @@ members = [
     "crates/aegis-core",
     "crates/aegis-store",
     "crates/aegis-ingest",
+    "crates/aegis-drain",
+    "crates/aegis-detect",
     "crates/aegisd",
 ]
 

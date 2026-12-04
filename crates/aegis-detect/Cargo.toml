@@ -1,0 +1,19 @@
+[package]
+name = "aegis-detect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aegis-core.workspace = true
+aegis-drain.workspace = true
+aegis-store.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
