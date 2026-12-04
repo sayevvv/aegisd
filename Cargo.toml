@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aegis-core",
+    "crates/aegisd",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+aegis-core = { path = "crates/aegis-core" }
+aegis-store = { path = "crates/aegis-store" }
+aegis-ingest = { path = "crates/aegis-ingest" }
+aegis-drain = { path = "crates/aegis-drain" }
+aegis-detect = { path = "crates/aegis-detect" }
+aegis-heal = { path = "crates/aegis-heal" }
+aegis-notify = { path = "crates/aegis-notify" }
+aegis-tui = { path = "crates/aegis-tui" }
+aegis-mcp = { path = "crates/aegis-mcp" }
+
+tokio = { version = "1.54", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "1.2"
+clap = { version = "4.6", features = ["derive"] }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+chrono = { version = "0.4", features = ["serde"] }
+cron = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+bollard = "0.22"
+sysinfo = "0.40"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+aho-corasick = "1.1"
+regex = "1.13"
+uuid = { version = "1.29", features = ["v7", "v4", "serde"] }
+ratatui = "0.30"
+crossterm = "0.29"
+rmcp = "3.12"
+criterion = "0.8"
+proptest = "1.12"
+wiremock = "0.6"
+tempfile = "3.27"
+futures-util = "0.3"

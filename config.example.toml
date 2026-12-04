@@ -1,0 +1,108 @@
+[general]
+node_name = "vps-prod-01"
+dry_run = false                        # true = full simulation without executing real actions
+db_path = "/var/lib/aegisd/aegisd.db"
+warmup_secs = 600                      # 10 minutes silent baseline learning before novelty alerts
+
+[storage]
+metric_retention_hours = 72
+incident_retention_days = 30
+
+[heartbeat]                            # Optional: closes blind-spot if VPS goes completely down
+enabled = false
+url_env = "AEGIS_HEARTBEAT_URL"        # e.g. https://hc-ping.com/<uuid>
+interval_secs = 60
+
+[[maintenance_windows]]                # Prevents false positives during scheduled jobs
+name = "nightly-db-backup"
+cron = "0 0 * * *"                     # Every day at 00:00 UTC
+duration_mins = 20
+targets = ["postgres", "/var/lib/docker"]
+
+[drain]
+depth = 4
+sim_threshold = 0.4
+max_children = 100
+max_clusters = 2000
+
+[sources.host_metrics]
+enabled = true
+interval_secs = 5
+disk_mounts = ["/", "/var/lib/docker"]
+
+[sources.docker]
+enabled = true
+socket = "/var/run/docker.sock"
+include_containers = ["my-api", "my-worker", "postgres"]
+exclude_containers = ["aegisd"]
+
+[[sources.files]]
+name = "nginx-error"
+path = "/var/log/nginx/error.log"
+format = "auto"                        # auto | json | syslog | logfmt | raw
+
+[[sources.http_checks]]
+name = "api-health"
+url = "http://127.0.0.1:8080/health"
+interval_secs = 10
+timeout_ms = 2000
+expected_status = 200
+
+[detectors]
+burst_zscore_threshold = 4.0
+novelty_min_severity = "warn"          # Only alert novelty for WARN/ERROR/FATAL
+oom_eta_warn_hours = 4.0
+disk_eta_warn_hours = 12.0
+correlation_window_secs = 30
+enable_markov_sequence = false
+enable_isolation_forest = false
+
+[healing]
+max_concurrent_actions = 1             # Blast-radius concurrency limit
+default_cooldown_secs = 300
+default_circuit_max_retries = 2
+default_circuit_window_secs = 900      # Max 2 heals within 15 mins -> else ESCALATED
+approval_ttl_secs = 600                # Telegram approval buttons expire in 10 mins
+
+[[playbooks]]
+id = "observe-api"
+trigger_detector = "any"
+target_pattern = "my-api"
+mode = "observe"                       # Progressive trust: start with observe mode
+action = { type = "docker_restart", timeout_secs = 30 }
+
+[[playbooks]]
+id = "restart-leaking-worker"
+trigger_detector = "memory_leak_eta"
+target_pattern = "my-worker"
+mode = "auto"
+action = { type = "docker_restart", timeout_secs = 30 }
+verify_delay_secs = 20
+
+[[playbooks]]
+id = "prune-docker-cache-on-disk-creep"
+trigger_detector = "disk_full_eta"
+target_pattern = "/var/lib/docker"
+mode = "auto"
+action = { type = "docker_prune_build_cache" }
+
+[[playbooks]]
+id = "restart-postgres-with-approval"
+trigger_detector = "http_probe_failed"
+target_pattern = "postgres"
+mode = "approve"                       # Requires explicit Telegram approval
+action = { type = "docker_restart", timeout_secs = 45 }
+verify_http_check = "api-health"
+verify_delay_secs = 25
+
+[telegram]
+enabled = true
+bot_token_env = "AEGIS_TELEGRAM_BOT_TOKEN"
+allowed_chat_ids = [123456789]
+
+[ai_explainer]                         # Layer 2 (optional)
+provider = "none"                      # none | ollama | openai_compatible
+endpoint = "http://127.0.0.1:11434/api/generate"
+model = "qwen2.5:3b"
+api_key_env = "AEGIS_LLM_API_KEY"
+timeout_secs = 15
